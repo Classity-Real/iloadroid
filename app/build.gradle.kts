@@ -37,7 +37,7 @@ android {
 
 kotlin {
     compilerOptions {
-        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+        jvmTarget.set("17")
     }
 }
 
@@ -46,11 +46,6 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
     implementation("androidx.activity:activity-compose:1.9.3")
 
-    // 2026.09.00+ is required: that's the first BOM aligned to material3 1.4.0,
-    // the release that stabilized MaterialExpressiveTheme. Pinning an older BOM
-    // while also forcing a newer material3 version (as before) put two
-    // incompatible material3 artifacts on the classpath and broke symbol
-    // resolution ("it is internal in file").
     val composeBom = platform("androidx.compose:compose-bom:2026.09.00")
     implementation(composeBom)
 
@@ -60,7 +55,6 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-extended")
 
-    // Root access, used for the device/install layer once that part is built
     implementation("com.github.topjohnwu.libsu:core:6.0.0")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
