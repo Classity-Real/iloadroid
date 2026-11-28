@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">iloadroid</string>
+    <string name="app_tagline">Based on iloader</string>
+
+    <string name="sign_in_title">Sign in</string>
+    <string name="sign_in_subtitle">Sign in with your Apple ID to authorize sideloading</string>
+    <string name="apple_id_label">Apple ID</string>
+    <string name="password_label">Password</string>
+    <string name="sign_in_action">Sign in</string>
+    <string name="signed_in_as">Signed in as %1$s</string>
+    <string name="sign_out_action">Sign out</string>
+
+    <string name="installation_title">Installation</string>
+    <string name="installation_subtitle">Install SideStore and other IPAs to a paired device</string>
+    <string name="no_device_detected">No device detected</string>
+    <string name="root_required">Root access is required to continue</string>
+    <string name="grant_root_action">Grant root access</string>
+    <string name="select_ipa_action">Select IPA file</string>
+    <string name="install_action">Install</string>
+</resources>

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Flat, monochrome "install" glyph: downward arrow into a tray -->
+    <path
+        android:fillColor="#E4E4E7"
+        android:pathData="M54,30 L54,62 L42,50 L38,54 L54,70 L70,54 L66,50 L54,62 Z" />
+    <path
+        android:fillColor="#E4E4E7"
+        android:pathData="M36,74 L36,80 L72,80 L72,74 L66,74 L66,78 L42,78 L42,74 Z" />
+</vector>
