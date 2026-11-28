@@ -1,9 +1,12 @@
 package com.classityreal.iloadroid.ui
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -23,6 +26,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -30,24 +34,36 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.viewmodel.compose.viewModel
 import com.classityreal.iloadroid.R
+import com.classityreal.iloadroid.core.AuthUiState
+import com.classityreal.iloadroid.core.InstallUiState
+import com.classityreal.iloadroid.core.IosCoreViewModel
+import kotlinx.coroutines.launch
+import java.io.File
 
 private enum class RootState { CHECKING, GRANTED, DENIED }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun HomeScreen() {
+fun HomeScreen(viewModel: IosCoreViewModel = viewModel()) {
+    val authState by viewModel.authState.collectAsState()
+    val installState by viewModel.installState.collectAsState()
+
     Scaffold(
         containerColor = MaterialTheme.colorScheme.surface,
     ) { innerPadding ->
@@ -59,8 +75,21 @@ fun HomeScreen() {
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             item { HeaderSection() }
-            item { SignInCard() }
-            item { InstallationSection() }
+            item {
+                SignInCard(
+                    state = authState,
+                    onSignIn = viewModel::signIn,
+                    onSubmitCode = viewModel::submitCode,
+                    onSignOut = viewModel::signOut,
+                )
+            }
+            item {
+                InstallationSection(
+                    installState = installState,
+                    enabled = authState is AuthUiState.SignedIn,
+                    onInstall = viewModel::install,
+                )
+            }
         }
     }
     // innerPadding intentionally unused: LazyColumn applies its own padding
@@ -85,10 +114,15 @@ private fun HeaderSection() {
 }
 
 @Composable
-private fun SignInCard() {
+private fun SignInCard(
+    state: AuthUiState,
+    onSignIn: (String, String) -> Unit,
+    onSubmitCode: (String) -> Unit,
+    onSignOut: () -> Unit,
+) {
     var appleId by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
-    var signedInAs by remember { mutableStateOf<String?>(null) }
+    var code by remember { mutableStateOf("") }
 
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -122,42 +156,96 @@ private fun SignInCard() {
                 }
             }
 
-            if (signedInAs == null) {
-                OutlinedTextField(
-                    value = appleId,
-                    onValueChange = { appleId = it },
-                    label = { Text(stringResource(R.string.apple_id_label)) },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
-                    value = password,
-                    onValueChange = { password = it },
-                    label = { Text(stringResource(R.string.password_label)) },
-                    singleLine = true,
-                    visualTransformation = PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Button(
-                    onClick = {
-                        if (appleId.isNotBlank()) {
-                            signedInAs = appleId
-                        }
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text(stringResource(R.string.sign_in_action))
+            when (state) {
+                is AuthUiState.SignedOut, is AuthUiState.Failed -> {
+                    OutlinedTextField(
+                        value = appleId,
+                        onValueChange = { appleId = it },
+                        label = { Text(stringResource(R.string.apple_id_label)) },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = password,
+                        onValueChange = { password = it },
+                        label = { Text(stringResource(R.string.password_label)) },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    if (state is AuthUiState.Failed) {
+                        Text(
+                            text = stringResource(R.string.sign_in_failed, state.message),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                    Button(
+                        onClick = { onSignIn(appleId, password) },
+                        enabled = appleId.isNotBlank() && password.isNotBlank(),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(stringResource(R.string.sign_in_action))
+                    }
                 }
-            } else {
-                Text(
-                    text = stringResource(R.string.signed_in_as, signedInAs ?: ""),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-                TextButton(onClick = { signedInAs = null; appleId = ""; password = "" }) {
-                    Text(stringResource(R.string.sign_out_action))
+
+                is AuthUiState.SigningIn -> Row(verticalAlignment = Alignment.CenterVertically) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        text = stringResource(R.string.sign_in_action),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(start = 10.dp),
+                    )
+                }
+
+                is AuthUiState.NeedsCode -> {
+                    Text(
+                        text = if (state.smsCandidates.isNotEmpty()) {
+                            stringResource(R.string.two_factor_sms_title)
+                        } else {
+                            stringResource(R.string.two_factor_title)
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    OutlinedTextField(
+                        value = code,
+                        onValueChange = { code = it },
+                        label = { Text(stringResource(R.string.code_label)) },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Button(
+                        onClick = { onSubmitCode(code) },
+                        enabled = code.isNotBlank(),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(stringResource(R.string.submit_code_action))
+                    }
+                }
+
+                is AuthUiState.SignedIn -> {
+                    Text(
+                        text = stringResource(R.string.signed_in_as, state.email),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    TextButton(onClick = {
+                        appleId = ""
+                        password = ""
+                        code = ""
+                        onSignOut()
+                    }) {
+                        Text(stringResource(R.string.sign_out_action))
+                    }
                 }
             }
         }
@@ -165,9 +253,32 @@ private fun SignInCard() {
 }
 
 @Composable
-private fun InstallationSection() {
+private fun InstallationSection(
+    installState: InstallUiState,
+    enabled: Boolean,
+    onInstall: (deviceUdid: String, ipaPath: String, usbmuxdSocket: String) -> Unit,
+) {
     var rootState by remember { mutableStateOf(RootState.DENIED) }
     var selectedFileName by remember { mutableStateOf<String?>(null) }
+    var selectedFilePath by remember { mutableStateOf<String?>(null) }
+    var deviceUdid by remember { mutableStateOf("") }
+    var usbmuxdSocket by remember { mutableStateOf("") }
+
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val pickIpa = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            // isideload needs a real filesystem path, not a content:// uri,
+            // so copy the picked file into our cache dir first.
+            val dest = File(context.cacheDir, "selected.ipa")
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                dest.outputStream().use { output -> input.copyTo(output) }
+            }
+            selectedFileName = uri.lastPathSegment ?: dest.name
+            selectedFilePath = dest.absolutePath
+        }
+    }
 
     Column(modifier = Modifier.fillMaxWidth()) {
         Text(
@@ -181,7 +292,7 @@ private fun InstallationSection() {
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
 
-        androidx.compose.foundation.layout.Spacer(modifier = Modifier.size(12.dp))
+        Spacer(modifier = Modifier.size(12.dp))
 
         Card(
             modifier = Modifier.fillMaxWidth(),
@@ -234,8 +345,31 @@ private fun InstallationSection() {
                     )
                 }
 
+                OutlinedTextField(
+                    value = deviceUdid,
+                    onValueChange = { deviceUdid = it },
+                    label = { Text(stringResource(R.string.device_udid_label)) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Column {
+                    OutlinedTextField(
+                        value = usbmuxdSocket,
+                        onValueChange = { usbmuxdSocket = it },
+                        label = { Text(stringResource(R.string.usbmuxd_socket_label)) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Text(
+                        text = stringResource(R.string.usbmuxd_socket_helper),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 4.dp),
+                    )
+                }
+
                 OutlinedButton(
-                    onClick = { selectedFileName = "SideStore.ipa" },
+                    onClick = { pickIpa.launch(arrayOf("application/octet-stream", "*/*")) },
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Icon(
@@ -249,9 +383,34 @@ private fun InstallationSection() {
                     )
                 }
 
+                when (installState) {
+                    is InstallUiState.InProgress -> LinearProgressIndicator(
+                        progress = { installState.fraction },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    is InstallUiState.Done -> Text(
+                        text = stringResource(R.string.install_done),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    is InstallUiState.Failed -> Text(
+                        text = stringResource(R.string.install_failed, installState.message),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                    InstallUiState.Idle -> {}
+                }
+
                 Button(
-                    onClick = { /* install flow wires in once the device layer exists */ },
-                    enabled = selectedFileName != null && rootState == RootState.GRANTED,
+                    onClick = {
+                        val path = selectedFilePath ?: return@Button
+                        onInstall(deviceUdid, path, usbmuxdSocket)
+                    },
+                    enabled = enabled &&
+                        selectedFilePath != null &&
+                        deviceUdid.isNotBlank() &&
+                        usbmuxdSocket.isNotBlank() &&
+                        installState !is InstallUiState.InProgress,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text(stringResource(R.string.install_action))

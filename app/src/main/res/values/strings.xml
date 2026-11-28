@@ -10,6 +10,12 @@
     <string name="sign_in_action">Sign in</string>
     <string name="signed_in_as">Signed in as %1$s</string>
     <string name="sign_out_action">Sign out</string>
+    <string name="sign_in_failed">%1$s</string>
+
+    <string name="two_factor_title">Enter the code Apple sent your devices</string>
+    <string name="two_factor_sms_title">Enter the code Apple texted you</string>
+    <string name="code_label">Code</string>
+    <string name="submit_code_action">Submit code</string>
 
     <string name="installation_title">Installation</string>
     <string name="installation_subtitle">Install SideStore and other IPAs to a paired device</string>
@@ -18,4 +24,10 @@
     <string name="grant_root_action">Grant root access</string>
     <string name="select_ipa_action">Select IPA file</string>
     <string name="install_action">Install</string>
+    <string name="device_udid_label">Device UDID</string>
+    <string name="usbmuxd_socket_label">usbmuxd address</string>
+    <string name="usbmuxd_socket_helper">Unix socket path or host:port of a reachable usbmuxd. Stock Android has none yet, so installs will fail here until one is running.</string>
+    <string name="install_progress">Installing… %1$d%%</string>
+    <string name="install_done">Installed</string>
+    <string name="install_failed">Install failed: %1$s</string>
 </resources>

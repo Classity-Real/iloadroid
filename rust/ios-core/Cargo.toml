@@ -1,0 +1,32 @@
+[package]
+name = "ios_core"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+# cdylib: a loadable .so for the Android app (loaded via System.loadLibrary).
+# lib: lets `cargo check`/`cargo test` run this crate directly on the host,
+# which is how its real API usage against `isideload` gets verified without
+# an Android device or NDK.
+crate-type = ["cdylib", "lib"]
+name = "ios_core"
+
+[dependencies]
+# The real, working Apple-ID auth (GrandSlam/SRP + 2FA + anisette) and
+# sideload/install logic that nab138/iloader itself is built on. We depend
+# on it directly instead of re-implementing Apple's private protocols, so
+# correctness rides on an upstream crate that's actually used in production,
+# not on our own guesswork.
+# default-features off: isideload defaults to OS-keyring storage
+# (keyring-storage), which pulls in dbus on Linux and doesn't exist on
+# Android. fs-storage (plain files under the app's data dir) works on both.
+isideload = { version = "0.3", default-features = false, features = ["install", "fs-storage", "tokio-mt"] }
+idevice = { version = "0.1.68", default-features = false, features = ["usbmuxd", "tcp", "aws-lc"] }
+tokio = { version = "1", features = ["rt-multi-thread", "net", "time"] }
+uniffi = { version = "0.28", features = ["cli"] }
+thiserror = "2"
+
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "uniffi-bindgen.rs"

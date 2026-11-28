@@ -3,6 +3,25 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+// --- rust/ios-core: the real Apple-ID auth + device-install core --------
+//
+// isideload (github.com/nab138/isideload) does the actual GrandSlam/SRP
+// login, 2FA and anisette work, plus app signing/install over usbmuxd. See
+// rust/ios-core/src/lib.rs for what this wraps and what it still needs
+// (a usbmuxd-compatible daemon reachable on-device for installs).
+//
+// Requires: `rustup target add aarch64-linux-android` and `cargo install
+// cargo-ndk` locally (CI installs both -- see .github/workflows/build.yml).
+// Declared before `android {}` since that block references these paths.
+
+val rustIosCoreDir = rootDir.resolve("rust/ios-core")
+val rustJniLibsDir = layout.buildDirectory.dir("rustJniLibs")
+val uniffiOutDir = layout.buildDirectory.dir("generated/uniffi/java")
+
+// arm64 covers essentially every real iOS-sideloading-capable Android phone;
+// add more ABIs here later if emulator/x86_64 support is needed.
+val cargoNdkTargets = listOf("arm64-v8a")
+
 android {
     namespace = "com.classityreal.iloadroid"
     compileSdk = 37
@@ -33,6 +52,17 @@ android {
     buildFeatures {
         compose = true
     }
+
+    sourceSets {
+        getByName("main") {
+            // UniFFI-generated Kotlin bindings for rust/ios-core (regenerated
+            // by generateUniffiBindings below; not checked in).
+            kotlin.srcDir(uniffiOutDir)
+            // Real per-ABI .so files built by cargoBuildIosCore. Not checked
+            // in either -- they're rebuilt from rust/ios-core every time.
+            jniLibs.srcDir(rustJniLibsDir)
+        }
+    }
 }
 
 kotlin {
@@ -44,7 +74,10 @@ kotlin {
 dependencies {
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
+    implementation("androidx.lifecycle:lifecycle-viewmodel-ktx:2.8.7")
+    implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
     implementation("androidx.activity:activity-compose:1.9.3")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
 
     val composeBom = platform("androidx.compose:compose-bom:2026.09.00")
     implementation(composeBom)
@@ -59,5 +92,52 @@ dependencies {
 
     implementation("com.github.topjohnwu.libsu:core:6.0.0")
 
+    // UniFFI's generated Kotlin bindings call into the native library
+    // through JNA.
+    implementation("net.java.dev.jna:jna:5.14.0@aar")
+
     debugImplementation("androidx.compose.ui:ui-tooling")
+}
+
+val cargoBuildIosCore = tasks.register<Exec>("cargoBuildIosCore") {
+    description = "Cross-compiles rust/ios-core for Android via cargo-ndk"
+    workingDir = rustIosCoreDir
+    inputs.dir(rustIosCoreDir.resolve("src"))
+    inputs.file(rustIosCoreDir.resolve("Cargo.toml"))
+    outputs.dir(rustJniLibsDir)
+    commandLine(
+        listOf("cargo", "ndk") +
+            cargoNdkTargets.flatMap { listOf("-t", it) } +
+            listOf("-o", rustJniLibsDir.get().asFile.path, "build", "--release", "--lib")
+    )
+}
+
+val generateUniffiBindings = tasks.register<Exec>("generateUniffiBindings") {
+    description = "Generates Kotlin bindings from the built ios_core library"
+    dependsOn(cargoBuildIosCore)
+    workingDir = rustIosCoreDir
+    val hostLib = rustIosCoreDir.resolve("target/debug/libios_core.so")
+    inputs.dir(rustIosCoreDir.resolve("src"))
+    outputs.dir(uniffiOutDir)
+    doFirst {
+        // uniffi-bindgen reads metadata out of a *built* library -- any
+        // target works (even host), since it only inspects the embedded
+        // UniFFI scaffolding, not the machine code. Building for the host
+        // here is quicker than depending on the Android cdylib for this.
+        exec {
+            workingDir = rustIosCoreDir
+            commandLine("cargo", "build", "--lib")
+        }
+    }
+    commandLine(
+        "cargo", "run", "--bin", "uniffi-bindgen", "--",
+        "generate",
+        "--library", hostLib.path,
+        "--language", "kotlin",
+        "--out-dir", uniffiOutDir.get().asFile.path,
+    )
+}
+
+tasks.matching { it.name == "preBuild" }.configureEach {
+    dependsOn(generateUniffiBindings)
 }
