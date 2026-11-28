@@ -52,7 +52,9 @@ dependencies {
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-graphics")
     implementation("androidx.compose.ui:ui-tooling-preview")
-    implementation("androidx.compose.material3:material3")
+    // Override BOM: 1.4.0 keeps MaterialExpressiveTheme internal;
+    // 1.5.0-beta02 makes the Expressive theme public/stable.
+    implementation("androidx.compose.material3:material3:1.5.0-beta02")
     implementation("androidx.compose.material:material-icons-extended")
 
     implementation("com.github.topjohnwu.libsu:core:6.0.0")
