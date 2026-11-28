@@ -56,11 +56,12 @@ android {
     sourceSets {
         getByName("main") {
             // UniFFI-generated Kotlin bindings for rust/ios-core (regenerated
-            // by generateUniffiBindings below; not checked in).
-            kotlin.srcDir(uniffiOutDir)
+            // by generateUniffiBindings below; not checked in). AGP 9's
+            // SourceSet API rejects Providers here, so resolve to a File.
+            kotlin.srcDir(uniffiOutDir.get().asFile)
             // Real per-ABI .so files built by cargoBuildIosCore. Not checked
             // in either -- they're rebuilt from rust/ios-core every time.
-            jniLibs.srcDir(rustJniLibsDir)
+            jniLibs.srcDir(rustJniLibsDir.get().asFile)
         }
     }
 }
@@ -143,5 +144,9 @@ val generateUniffiBindings = tasks.register<Exec>("generateUniffiBindings") {
 }
 
 tasks.matching { it.name == "preBuild" }.configureEach {
-    dependsOn(generateUniffiBindings)
+    // generateUniffiBindings supplies the Kotlin sources, cargoBuildIosCore
+    // the per-ABI .so files -- both are consumed as plain Files above (not
+    // Providers), so wire them in explicitly rather than relying on
+    // automatic task-dependency inference from the source set.
+    dependsOn(generateUniffiBindings, cargoBuildIosCore)
 }
