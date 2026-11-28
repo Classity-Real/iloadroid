@@ -112,23 +112,27 @@ val cargoBuildIosCore = tasks.register<Exec>("cargoBuildIosCore") {
     )
 }
 
+val cargoBuildIosCoreHost = tasks.register<Exec>("cargoBuildIosCoreHost") {
+    description = "Builds rust/ios-core for the host, purely so uniffi-bindgen " +
+        "has a built library to read UniFFI metadata out of"
+    workingDir = rustIosCoreDir
+    inputs.dir(rustIosCoreDir.resolve("src"))
+    inputs.file(rustIosCoreDir.resolve("Cargo.toml"))
+    outputs.file(rustIosCoreDir.resolve("target/debug/libios_core.so"))
+    commandLine("cargo", "build", "--lib")
+}
+
 val generateUniffiBindings = tasks.register<Exec>("generateUniffiBindings") {
     description = "Generates Kotlin bindings from the built ios_core library"
-    dependsOn(cargoBuildIosCore)
+    // uniffi-bindgen reads metadata out of a *built* library -- any target
+    // works (even host), since it only inspects the embedded UniFFI
+    // scaffolding, not the machine code. The host build above is quicker
+    // than depending on the cross-compiled Android cdylib for this.
+    dependsOn(cargoBuildIosCoreHost)
     workingDir = rustIosCoreDir
     val hostLib = rustIosCoreDir.resolve("target/debug/libios_core.so")
     inputs.dir(rustIosCoreDir.resolve("src"))
     outputs.dir(uniffiOutDir)
-    doFirst {
-        // uniffi-bindgen reads metadata out of a *built* library -- any
-        // target works (even host), since it only inspects the embedded
-        // UniFFI scaffolding, not the machine code. Building for the host
-        // here is quicker than depending on the Android cdylib for this.
-        exec {
-            workingDir = rustIosCoreDir
-            commandLine("cargo", "build", "--lib")
-        }
-    }
     commandLine(
         "cargo", "run", "--bin", "uniffi-bindgen", "--",
         "generate",
