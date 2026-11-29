@@ -22,6 +22,50 @@ val uniffiOutDir = layout.buildDirectory.dir("generated/uniffi/java")
 // add more ABIs here later if emulator/x86_64 support is needed.
 val cargoNdkTargets = listOf("arm64-v8a")
 
+// Keep the Android AAR version of rustls-platform-verifier identical to
+// whatever Cargo.lock resolved for the Rust crate. Runtime crashes happen
+// if the two sides drift across a SemVer boundary.
+abstract class RustlsVersion : ValueSource<String, RustlsVersion.Params> {
+    interface Params : ValueSourceParameters {
+        val lockFile: RegularFileProperty
+    }
+
+    companion object {
+        const val CRATE_NAME = "rustls-platform-verifier-android"
+    }
+
+    override fun obtain(): String {
+        val version = parameters.lockFile.get().asFile.readLines().let { lines ->
+            val nameIdx = lines.indexOfFirst { it.trim() == "name = \"$CRATE_NAME\"" }
+            if (nameIdx < 0) {
+                null
+            } else {
+                lines.drop(nameIdx + 1)
+                    .firstOrNull { it.trimStart().startsWith("version = ") }
+                    ?.substringAfter('"', "")
+                    ?.substringBefore('"', "")
+                    ?.takeIf { it.isNotEmpty() }
+            }
+        }
+        return version ?: error("$CRATE_NAME not found in Cargo.lock")
+    }
+}
+
+val rustlsPlatformVerifierVersion = providers.of(RustlsVersion::class.java) {
+    parameters.lockFile.set(rootDir.resolve("rust/ios-core/Cargo.lock"))
+}
+
+configurations.configureEach {
+    resolutionStrategy.eachDependency {
+        if (requested.group == "org.rustls" && requested.name == "rustls-platform-verifier") {
+            useVersion(rustlsPlatformVerifierVersion.get())
+            because(
+                "native component version must be identical to version of ${RustlsVersion.CRATE_NAME}"
+            )
+        }
+    }
+}
+
 android {
     namespace = "com.classityreal.iloadroid"
     compileSdk = 37
@@ -96,6 +140,10 @@ dependencies {
     // UniFFI's generated Kotlin bindings call into the native library
     // through JNA.
     implementation("net.java.dev.jna:jna:5.14.0@aar")
+
+    // Kotlin companion for rustls-platform-verifier. Version is forced to
+    // match Cargo.lock by the ValueSource + resolutionStrategy above.
+    implementation("org.rustls:rustls-platform-verifier")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
 }

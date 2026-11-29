@@ -96,10 +96,35 @@ pub trait InstallProgressCallback: Send + Sync {
 /// configured") until this runs. `install_default()` is safe to call more
 /// than once (e.g. once per `IosCoreViewModel`) -- it just returns an
 /// `Err` if a provider is already installed, which we ignore.
+///
+/// On Android, call [NativeInit.init] from Kotlin *before* this so
+/// rustls-platform-verifier has a JNIEnv + Context and can read the
+/// system trust store. Without that, the first TLS client build fails
+/// with "rustls-platform-verifier could not load extra certs".
 #[uniffi::export]
 pub fn init_native() {
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let _ = isideload::init();
+}
+
+/// Hand-written JNI entry for Android TLS init. UniFFI cannot carry a
+/// raw `JNIEnv`, so this is registered under the conventional
+/// `Java_<package>_<class>_<method>` name and invoked from
+/// `NativeInit.init(context)` in Kotlin at Application.onCreate.
+///
+/// Signature matches what the Android runtime expects for:
+///   package com.classityreal.iloadroid.core
+///   class NativeInit { external fun initAndroidTls(context: Context) }
+#[no_mangle]
+pub extern "system" fn Java_com_classityreal_iloadroid_core_NativeInit_initAndroidTls(
+    mut env: jni::JNIEnv,
+    _class: jni::objects::JClass,
+    context: jni::objects::JObject,
+) {
+    // Best-effort: a failure here surfaces later as the familiar
+    // "could not load extra certs" when the first TLS client is built,
+    // which is still better than aborting process start.
+    let _ = rustls_platform_verifier::android::init_with_env(&mut env, context);
 }
 
 enum DriverMsg {
