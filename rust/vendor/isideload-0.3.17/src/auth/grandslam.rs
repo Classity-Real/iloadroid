@@ -230,18 +230,10 @@ impl GrandSlam {
         // ANDROID PATCH: see the module-level comment above. webpki-roots
         // only, no platform/OS verifier involved.
         #[cfg(target_os = "android")]
-        let client = {
-            let mut roots = RootCertStore::empty();
-            roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-            let tls_config = RustlsClientConfig::builder()
-                .with_root_certificates(roots)
-                .with_no_client_auth();
-            ClientBuilder::new()
-                .tls_backend_preconfigured(tls_config)
-                .http1_title_case_headers()
-                .connection_verbose(debug)
-                .build()?
-        };
+        let client = android_client_builder()
+            .http1_title_case_headers()
+            .connection_verbose(debug)
+            .build()?;
         #[cfg(feature = "wasm")]
         let client = ClientBuilder::new().build()?;
 
@@ -253,6 +245,20 @@ impl GrandSlam {
         };
         Ok(builder.build())
     }
+}
+
+// ANDROID PATCH: shared by every reqwest client this crate builds (see the
+// module-level comment above) so every outgoing request -- not just
+// GrandSlam's -- skips rustls-platform-verifier on Android. Used here and
+// from `anisette::remote_v3`.
+#[cfg(target_os = "android")]
+pub fn android_client_builder() -> ClientBuilder {
+    let mut roots = RootCertStore::empty();
+    roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+    let tls_config = RustlsClientConfig::builder()
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    ClientBuilder::new().tls_backend_preconfigured(tls_config)
 }
 
 pub trait GrandSlamErrorChecker {

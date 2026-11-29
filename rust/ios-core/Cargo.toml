@@ -31,12 +31,6 @@ idevice = { version = "0.1.68", default-features = false, features = ["usbmuxd",
 # compiled into *our* view of rustls (it's unified across the whole
 # dependency graph regardless, but this is the honest way to ask for it).
 rustls = { version = "0.23", features = ["aws_lc_rs"] }
-# Needed so we can hand JNIEnv + Context into
-# rustls_platform_verifier::android::init_with_env from a hand-written JNI
-# entry (UniFFI can't carry raw JNIEnv). Version matches the transitive
-# pin already present in Cargo.lock via isideload/rustls-platform-verifier.
-jni = "0.22.4"
-rustls-platform-verifier = "0.7.1"
 tokio = { version = "1", features = ["rt-multi-thread", "net", "time"] }
 uniffi = { version = "0.28", features = ["cli"] }
 thiserror = "2"

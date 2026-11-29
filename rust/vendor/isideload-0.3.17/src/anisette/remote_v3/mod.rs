@@ -65,16 +65,25 @@ impl RemoteV3AnisetteProvider {
     fn build_reqwest_client(
         websocket_proxy: Option<String>,
     ) -> Result<reqwest_middleware::ClientWithMiddleware, Report> {
+        // ANDROID PATCH: see auth::grandslam's module-level comment --
+        // same webpki-roots-only TLS config, shared from there so this
+        // provider's own requests (to ani.stikstore.app and friends)
+        // don't hit rustls-platform-verifier either.
+        #[cfg(target_os = "android")]
+        let new_builder = crate::auth::grandslam::android_client_builder;
+        #[cfg(not(target_os = "android"))]
+        let new_builder = ClientBuilder::new;
+
         if let Some(websocket_proxy) = websocket_proxy {
             use crate::auth::middleware::WasmProxyMiddleware;
 
-            let client = ClientBuilder::new().build()?;
+            let client = new_builder().build()?;
 
             Ok(MwClientBuilder::new(client)
                 .with(WasmProxyMiddleware::new(websocket_proxy))
                 .build())
         } else {
-            let client = ClientBuilder::new().build()?;
+            let client = new_builder().build()?;
 
             Ok(MwClientBuilder::new(client).build())
         }

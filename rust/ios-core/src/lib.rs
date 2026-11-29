@@ -97,44 +97,16 @@ pub trait InstallProgressCallback: Send + Sync {
 /// than once (e.g. once per `IosCoreViewModel`) -- it just returns an
 /// `Err` if a provider is already installed, which we ignore.
 ///
-/// On Android, call [NativeInit.init] from Kotlin *before* this so
-/// rustls-platform-verifier has a JNIEnv + Context and can read the
-/// system trust store. Without that, the first TLS client build fails
-/// with "rustls-platform-verifier could not load extra certs".
+/// Note: this crate does NOT initialize rustls-platform-verifier on
+/// Android (no JNI/Context handles are wired up for it, deliberately --
+/// see rust/vendor/isideload-0.3.17/src/auth/grandslam.rs). Every reqwest
+/// client this crate's dependencies build on Android uses an explicit
+/// webpki-roots-only rustls::ClientConfig instead, so the platform
+/// verifier is never touched.
 #[uniffi::export]
 pub fn init_native() {
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let _ = isideload::init();
-}
-
-/// Hand-written JNI entry for Android TLS init. UniFFI cannot carry a
-/// raw `JNIEnv`, so this is registered under the conventional
-/// `Java_<package>_<class>_<method>` name and invoked from
-/// `NativeInit.init(context)` in Kotlin at Application.onCreate.
-///
-/// Only compiled for Android targets: the host build used by
-/// cargoBuildIosCoreHost (for UniFFI metadata) does not have
-/// `rustls_platform_verifier::android` available.
-///
-/// jni 0.22: accept FFI-safe `EnvUnowned`, upgrade to `Env` via
-/// `with_env` before calling into rustls-platform-verifier.
-/// Returning the Result from the closure lets
-/// `resolve::<ThrowRuntimeExAndDefault>()` turn any Err into a Java
-/// RuntimeException that carries the full error message. That way a
-/// failed init is immediately visible instead of the later vague
-/// "could not load extra certs".
-#[cfg(target_os = "android")]
-#[no_mangle]
-pub extern "system" fn Java_com_classityreal_iloadroid_core_NativeInit_initAndroidTls<'caller>(
-    mut unowned_env: jni::EnvUnowned<'caller>,
-    _class: jni::objects::JClass<'caller>,
-    context: jni::objects::JObject<'caller>,
-) {
-    unowned_env
-        .with_env(|env| {
-            rustls_platform_verifier::android::init_with_env(env, context)
-        })
-        .resolve::<jni::errors::ThrowRuntimeExAndDefault>();
 }
 
 enum DriverMsg {
