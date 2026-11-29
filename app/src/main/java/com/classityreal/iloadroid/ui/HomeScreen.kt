@@ -4,6 +4,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -25,14 +26,11 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExposedDropdownMenuBox
-import androidx.compose.material3.ExposedDropdownMenuDefaults
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -284,7 +282,6 @@ private fun InstallationSection(
     var selectedFileName by remember { mutableStateOf<String?>(null) }
     var selectedFilePath by remember { mutableStateOf<String?>(null) }
     var customUrl by remember { mutableStateOf(anisetteState.currentUrl) }
-    var serverMenuExpanded by remember { mutableStateOf(false) }
 
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -431,46 +428,21 @@ private fun InstallationSection(
                         },
                     )
 
-                    ExposedDropdownMenuBox(
-                        expanded = serverMenuExpanded,
-                        onExpandedChange = { serverMenuExpanded = it },
+                    Text(
+                        text = stringResource(R.string.anisette_select_server),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        OutlinedTextField(
-                            value = anisetteState.knownServers
-                                .firstOrNull { it.url == anisetteState.currentUrl }?.name
-                                ?: "Custom",
-                            onValueChange = {},
-                            readOnly = true,
-                            label = { Text(stringResource(R.string.anisette_select_server)) },
-                            trailingIcon = {
-                                ExposedDropdownMenuDefaults.TrailingIcon(expanded = serverMenuExpanded)
-                            },
-                            modifier = Modifier
-                                .menuAnchor(type = MenuAnchorType.PrimaryNotEditable)
-                                .fillMaxWidth(),
-                        )
-                        ExposedDropdownMenu(
-                            expanded = serverMenuExpanded,
-                            onDismissRequest = { serverMenuExpanded = false },
-                        ) {
-                            anisetteState.knownServers.forEach { server ->
-                                DropdownMenuItem(
-                                    text = {
-                                        Column {
-                                            Text(server.name)
-                                            Text(
-                                                text = server.url,
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            )
-                                        }
-                                    },
-                                    onClick = {
-                                        serverMenuExpanded = false
-                                        onSetAnisetteUrl(server.url)
-                                    },
-                                )
-                            }
+                        anisetteState.knownServers.forEach { server ->
+                            FilterChip(
+                                selected = server.url == anisetteState.currentUrl,
+                                onClick = { onSetAnisetteUrl(server.url) },
+                                label = { Text(server.name) },
+                            )
                         }
                     }
 
