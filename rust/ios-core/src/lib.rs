@@ -113,19 +113,23 @@ pub fn init_native() {
 /// `NativeInit.init(context)` in Kotlin at Application.onCreate.
 ///
 /// jni 0.22: accept FFI-safe `EnvUnowned`, upgrade to `Env` via
-/// `with_env` before calling into rustls-platform-verifier.
+/// `with_env` before calling into rustls-platform-verifier. The
+/// `EnvOutcome` must be resolved so panics/errors do not unwind across
+/// the FFI boundary.
 #[no_mangle]
-pub extern "system" fn Java_com_classityreal_iloadroid_core_NativeInit_initAndroidTls(
-    unowned_env: jni::EnvUnowned,
-    _class: jni::objects::JClass,
-    context: jni::objects::JObject,
+pub extern "system" fn Java_com_classityreal_iloadroid_core_NativeInit_initAndroidTls<'caller>(
+    mut unowned_env: jni::EnvUnowned<'caller>,
+    _class: jni::objects::JClass<'caller>,
+    context: jni::objects::JObject<'caller>,
 ) {
     // Best-effort: a failure here surfaces later as the familiar
     // "could not load extra certs" when the first TLS client is built,
     // which is still better than aborting process start.
-    let _ = unowned_env.with_env(|env| {
-        rustls_platform_verifier::android::init_with_env(env, context)
-    });
+    unowned_env
+        .with_env(|env| {
+            rustls_platform_verifier::android::init_with_env(env, context)
+        })
+        .resolve::<jni::errors::ThrowRuntimeExAndDefault>();
 }
 
 enum DriverMsg {
