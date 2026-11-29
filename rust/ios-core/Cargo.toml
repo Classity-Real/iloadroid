@@ -39,3 +39,11 @@ thiserror = "2"
 [[bin]]
 name = "uniffi-bindgen"
 path = "uniffi-bindgen.rs"
+
+[patch.crates-io]
+# Vendored, patched copy of isideload 0.3.17 -- see
+# rust/vendor/isideload-0.3.17/src/auth/grandslam.rs for the one change:
+# on Android, build the HTTP client with an explicit webpki-roots-only
+# rustls::ClientConfig instead of reqwest's default rustls-platform-verifier
+# backend, which needs JNI/Context handles this app doesn't provide.
+isideload = { path = "../vendor/isideload-0.3.17" }
