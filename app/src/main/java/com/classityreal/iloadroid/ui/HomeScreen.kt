@@ -16,11 +16,11 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.Error
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.PersonOutline
 import androidx.compose.material.icons.outlined.PhoneAndroid
-import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -32,6 +32,7 @@ import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -78,7 +79,7 @@ fun HomeScreen(viewModel: IosCoreViewModel = viewModel()) {
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.surface,
-    ) { innerPadding ->
+    ) { _ ->
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
@@ -340,7 +341,6 @@ private fun InstallationSection(
                 modifier = Modifier.padding(20.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                // ---- Device + Root status ----
                 when (deviceState) {
                     is DeviceUiState.NoDevice -> StatusRow(
                         icon = Icons.Outlined.PhoneAndroid,
@@ -411,7 +411,6 @@ private fun InstallationSection(
                         }
                     }
 
-                    // Current server + status
                     Text(
                         text = stringResource(R.string.anisette_current),
                         style = MaterialTheme.typography.labelMedium,
@@ -432,7 +431,6 @@ private fun InstallationSection(
                         },
                     )
 
-                    // Known servers dropdown
                     ExposedDropdownMenuBox(
                         expanded = serverMenuExpanded,
                         onExpandedChange = { serverMenuExpanded = it },
@@ -448,7 +446,7 @@ private fun InstallationSection(
                                 ExposedDropdownMenuDefaults.TrailingIcon(expanded = serverMenuExpanded)
                             },
                             modifier = Modifier
-                                .menuAnchor()
+                                .menuAnchor(type = MenuAnchorType.PrimaryNotEditable)
                                 .fillMaxWidth(),
                         )
                         ExposedDropdownMenu(
@@ -476,7 +474,6 @@ private fun InstallationSection(
                         }
                     }
 
-                    // Custom URL
                     OutlinedTextField(
                         value = customUrl,
                         onValueChange = { customUrl = it },
@@ -532,7 +529,6 @@ private fun InstallationSection(
                     }
                 }
 
-                // ---- IPA pick + Install ----
                 OutlinedButton(
                     onClick = { pickIpa.launch(arrayOf("application/octet-stream", "*/*")) },
                     modifier = Modifier.fillMaxWidth(),
