@@ -46,6 +46,32 @@ sealed interface InstallUiState {
     data class Failed(val message: String) : InstallUiState
 }
 
+/** Known public Anisette v3 servers the user can pick from. */
+data class AnisetteServer(
+    val name: String,
+    val url: String,
+)
+
+/** Current Anisette configuration + status shown on the Installation card. */
+data class AnisetteUiState(
+    val currentUrl: String = DEFAULT_ANISETTE_URL,
+    val statusLabel: String = "Not provisioned yet",
+    val isProvisioned: Boolean = false,
+    val isBusy: Boolean = false,
+    val lastMessage: String? = null,
+    val knownServers: List<AnisetteServer> = KNOWN_ANISETTE_SERVERS,
+)
+
+val DEFAULT_ANISETTE_URL = "https://ani.iloader.app"
+
+val KNOWN_ANISETTE_SERVERS = listOf(
+    AnisetteServer("iLoader (default)", "https://ani.iloader.app"),
+    AnisetteServer("SideStore", "https://ani.sidestore.io"),
+    AnisetteServer("jkcoxson (Mac)", "https://mac-ani.jkcoxson.com"),
+    AnisetteServer("StikStore", "https://ani3.stikstore.app"),
+    AnisetteServer("SideStore (.app)", "https://ani.sidestore.app"),
+)
+
 /**
  * Bridges the Compose UI to rust/ios-core's [AppleLoginSession]. The native
  * calls in there are blocking (plain UniFFI sync exports), so every call
@@ -77,6 +103,9 @@ class IosCoreViewModel : ViewModel() {
     private val _installState = MutableStateFlow<InstallUiState>(InstallUiState.Idle)
     val installState: StateFlow<InstallUiState> = _installState.asStateFlow()
 
+    private val _anisetteState = MutableStateFlow(AnisetteUiState())
+    val anisetteState: StateFlow<AnisetteUiState> = _anisetteState.asStateFlow()
+
     private var pendingEmail: String? = null
 
     init {
@@ -96,6 +125,11 @@ class IosCoreViewModel : ViewModel() {
                 delay(2000)
             }
         }
+
+        // Refresh Anisette status once at start. Native side currently
+        // only exposes the URL we last set; full provisioned-state
+        // inspection will come once the Rust binding is expanded.
+        refreshAnisetteStatus()
     }
 
     fun signIn(email: String, password: String) {
@@ -163,6 +197,95 @@ class IosCoreViewModel : ViewModel() {
             _installState.value = result.fold(
                 onSuccess = { InstallUiState.Done },
                 onFailure = { InstallUiState.Failed(it.message ?: "Install failed") },
+            )
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Anisette management
+    // ------------------------------------------------------------------
+
+    fun setAnisetteUrl(url: String) {
+        val trimmed = url.trim().trimEnd('/')
+        if (trimmed.isBlank()) return
+        _anisetteState.update {
+            it.copy(
+                currentUrl = trimmed,
+                isBusy = true,
+                lastMessage = null,
+            )
+        }
+        viewModelScope.launch {
+            // TODO: call native set_anisette_url once the UniFFI export lands.
+            // For now we keep the value in the ViewModel so the UI shows
+            // the selected server immediately.
+            withContext(Dispatchers.IO) {
+                // Placeholder until Rust side is wired.
+            }
+            _anisetteState.update {
+                it.copy(
+                    isBusy = false,
+                    statusLabel = "Not provisioned yet",
+                    isProvisioned = false,
+                    lastMessage = "Server set. Sign in to provision.",
+                )
+            }
+        }
+    }
+
+    fun resetAnisetteState() {
+        _anisetteState.update { it.copy(isBusy = true, lastMessage = null) }
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                // TODO: native reset once exported
+            }
+            _anisetteState.update {
+                it.copy(
+                    isBusy = false,
+                    isProvisioned = false,
+                    statusLabel = "Not provisioned yet",
+                    lastMessage = "Anisette state cleared. Sign in again to re-provision.",
+                )
+            }
+        }
+    }
+
+    fun testAnisetteServer() {
+        val url = _anisetteState.value.currentUrl
+        _anisetteState.update { it.copy(isBusy = true, lastMessage = null) }
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    // Simple reachability check for now. Full client_info
+                    // probe will use the native binding later.
+                    val connection = java.net.URL("$url/v3/client_info").openConnection() as java.net.HttpURLConnection
+                    connection.connectTimeout = 8000
+                    connection.readTimeout = 8000
+                    connection.requestMethod = "GET"
+                    connection.connect()
+                    val code = connection.responseCode
+                    connection.disconnect()
+                    if (code in 200..299) "ok" else "HTTP $code"
+                }
+            }
+            _anisetteState.update {
+                it.copy(
+                    isBusy = false,
+                    lastMessage = result.fold(
+                        onSuccess = { if (it == "ok") "Server responded OK" else "Test failed: $it" },
+                        onFailure = { "Test failed: ${it.message ?: "unknown"}" },
+                    ),
+                )
+            }
+        }
+    }
+
+    private fun refreshAnisetteStatus() {
+        // Currently just reflects the in-memory selection. Once native
+        // get_anisette_status lands this will pull real provisioned state.
+        _anisetteState.update {
+            it.copy(
+                statusLabel = if (it.isProvisioned) "Provisioned — ready" else "Not provisioned yet",
             )
         }
     }
