@@ -11,12 +11,15 @@
 //! Android and the app has network access — no device required.
 //!
 //! Device install: `isideload`'s device layer talks the `usbmuxd` *protocol*
-//! (it is a client, not a USB driver). Stock Android has no usbmuxd daemon,
-//! so `list_paired_devices`/`install_ipa` below need one reachable at
-//! `usbmuxd_socket` (a Unix socket path, or `host:port` for TCP). Standing
-//! one up on-device (cross-compiling the usbmuxd/libusb C project for
-//! Android and running it as a root service, since this app is root-focused)
-//! is the next milestone and is NOT implemented by this crate.
+//! (it is a client, not a USB driver). There's deliberately no UDID or
+//! socket address for the app's user to type -- `detect_single_device`/
+//! `install_ipa` below always look at [DEFAULT_USBMUXD_SOCKET], a fixed
+//! path a root-launched daemon is expected to bind to. Stock Android has
+//! no such daemon yet, so detection will report "no device" until one
+//! exists. Standing one up on-device (cross-compiling the usbmuxd/libusb C
+//! project for Android and running it as a root service, since this app is
+//! root-focused, then binding it to DEFAULT_USBMUXD_SOCKET) is the next
+//! milestone and is NOT implemented by this crate.
 
 use std::sync::{Arc, Mutex};
 
@@ -134,64 +137,89 @@ impl AppleLoginSession {
                     }
                 };
 
-                // Wait for the initial Start message.
-                let (email, password) = match to_worker_rx.recv() {
-                    Ok(DriverMsg::Start { email, password }) => (email, password),
-                    _ => return,
-                };
-
-                // Channel the 2FA callback (invoked deep inside isideload's
-                // async login) uses to hand control back to this thread's
-                // caller (Kotlin, blocked in `start_login`/`submit_two_factor_code`).
-                let from_worker_tx2 = from_worker_tx.clone();
                 // Arc so each invocation of the (Fn, re-callable) 2FA
                 // callback below can clone its own handle into the async
                 // block it returns, rather than moving the receiver itself.
+                // Also lets a login attempt be retried: the receiver
+                // survives past a single Start/TwoFactor round-trip.
                 let to_worker_rx = Arc::new(Mutex::new(to_worker_rx));
 
-                let result = rt.block_on(async {
-                    AppleAccount::builder(&email)
-                        .login(&password, |params: TwoFactorCallbackParams| {
-                            let from_worker_tx = from_worker_tx2.clone();
-                            let to_worker_rx = to_worker_rx.clone();
-                            async move {
-                                let step = if params.sms {
-                                    LoginStep::NeedsSmsCode {
-                                        candidate_numbers: params
-                                            .numbers
-                                            .iter()
-                                            .map(|n| n.number_with_dial_code.clone())
-                                            .collect(),
+                // The thread stays alive across repeated sign-in attempts
+                // (e.g. the user retries after a wrong password or a
+                // transient network error) instead of exiting after the
+                // first one -- a one-shot thread meant every call after the
+                // first attempt, success or failure, got "Login worker is
+                // no longer running" instead of a real retry.
+                loop {
+                    let (email, password) = match to_worker_rx.lock().unwrap().recv() {
+                        Ok(DriverMsg::Start { email, password }) => (email, password),
+                        _ => return,
+                    };
+
+                    let from_worker_tx2 = from_worker_tx.clone();
+                    let to_worker_rx2 = to_worker_rx.clone();
+
+                    // A panic anywhere in here (network/TLS/crypto code we
+                    // don't control) would otherwise silently kill this
+                    // thread and drop from_worker_tx, which Kotlin only
+                    // ever saw as a generic "disconnected unexpectedly".
+                    // Catch it and report the real message instead.
+                    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        rt.block_on(async {
+                            AppleAccount::builder(&email)
+                                .login(&password, |params: TwoFactorCallbackParams| {
+                                    let from_worker_tx = from_worker_tx2.clone();
+                                    let to_worker_rx = to_worker_rx2.clone();
+                                    async move {
+                                        let step = if params.sms {
+                                            LoginStep::NeedsSmsCode {
+                                                candidate_numbers: params
+                                                    .numbers
+                                                    .iter()
+                                                    .map(|n| n.number_with_dial_code.clone())
+                                                    .collect(),
+                                            }
+                                        } else {
+                                            LoginStep::NeedsTrustedDeviceCode
+                                        };
+                                        let _ = from_worker_tx.send(WorkerMsg::Step(step));
+
+                                        // Block this (tokio multi-thread)
+                                        // worker until Kotlin submits a code
+                                        // via `submit_two_factor_code`.
+                                        let response = tokio::task::block_in_place(|| {
+                                            to_worker_rx.lock().unwrap().recv()
+                                        });
+                                        match response {
+                                            Ok(DriverMsg::TwoFactor(r)) => Ok(r),
+                                            _ => Ok(TwoFactorCallbackResponse::Abort),
+                                        }
                                     }
-                                } else {
-                                    LoginStep::NeedsTrustedDeviceCode
-                                };
-                                let _ = from_worker_tx.send(WorkerMsg::Step(step));
-
-                                // Block this (tokio multi-thread) worker
-                                // until Kotlin submits a code via
-                                // `submit_two_factor_code`.
-                                let response = tokio::task::block_in_place(|| {
-                                    to_worker_rx.lock().unwrap().recv()
-                                });
-                                match response {
-                                    Ok(DriverMsg::TwoFactor(r)) => Ok(r),
-                                    _ => Ok(TwoFactorCallbackResponse::Abort),
-                                }
-                            }
+                                })
+                                .await
                         })
-                        .await
-                });
+                    }));
 
-                match result {
-                    Ok(account) => {
-                        *account_slot_worker.lock().unwrap() = Some(account);
-                        let _ = from_worker_tx.send(WorkerMsg::Step(LoginStep::LoggedIn));
-                    }
-                    Err(report) => {
-                        let _ = from_worker_tx.send(WorkerMsg::Step(LoginStep::Error {
-                            message: format!("{report:?}"),
-                        }));
+                    match outcome {
+                        Ok(Ok(account)) => {
+                            *account_slot_worker.lock().unwrap() = Some(account);
+                            let _ = from_worker_tx.send(WorkerMsg::Step(LoginStep::LoggedIn));
+                        }
+                        Ok(Err(report)) => {
+                            let _ = from_worker_tx.send(WorkerMsg::Step(LoginStep::Error {
+                                message: format!("{report:?}"),
+                            }));
+                        }
+                        Err(panic_payload) => {
+                            let message = panic_payload
+                                .downcast_ref::<&str>()
+                                .map(|s| s.to_string())
+                                .or_else(|| panic_payload.downcast_ref::<String>().cloned())
+                                .unwrap_or_else(|| "Login crashed with no message".into());
+                            let _ = from_worker_tx.send(WorkerMsg::Step(LoginStep::Error {
+                                message: format!("Login crashed: {message}"),
+                            }));
+                        }
                     }
                 }
             })
@@ -248,17 +276,14 @@ impl AppleLoginSession {
         }
     }
 
-    /// Install an .ipa to a device already paired over the usbmuxd socket.
-    ///
-    /// `usbmuxd_socket` is a Unix socket path (e.g.
-    /// "/data/local/tmp/usbmuxd.sock") or `host:port` for a TCP usbmuxd.
-    /// Requires a usbmuxd-compatible daemon to already be reachable there
-    /// -- see the module docs; this function does not start one.
+    /// Install an .ipa to the one device currently paired over the
+    /// on-device usbmuxd socket (see [DEFAULT_USBMUXD_SOCKET]). There is no
+    /// UDID or socket to type in: callers should already have confirmed
+    /// exactly one device is present via [detect_single_device] first.
     pub fn install_ipa(
         &self,
         device_udid: String,
         ipa_path: String,
-        usbmuxd_socket: String,
         progress: Arc<dyn InstallProgressCallback>,
     ) -> Result<(), IosCoreError> {
         let account = self.account.clone();
@@ -281,7 +306,7 @@ impl AppleLoginSession {
                 .team_selection(TeamSelection::First)
                 .build();
 
-            let addr = parse_usbmuxd_addr(&usbmuxd_socket)?;
+            let addr = parse_usbmuxd_addr(DEFAULT_USBMUXD_SOCKET)?;
             let mut conn = addr.connect(0).await.map_err(to_err)?;
             let label = "com.classityreal.iloadroid".to_string();
             let provider = resolve_provider(&mut conn, addr, &device_udid, &label)
@@ -306,6 +331,12 @@ impl AppleLoginSession {
     }
 }
 
+/// Where a root-launched usbmuxd-compatible daemon is expected to listen.
+/// NOT started by this crate yet -- see the module docs. Once a root
+/// service binds this socket, [detect_single_device] and [install_ipa]
+/// start working with no other change needed.
+pub const DEFAULT_USBMUXD_SOCKET: &str = "/data/local/tmp/iloadroid-usbmuxd.sock";
+
 fn parse_usbmuxd_addr(spec: &str) -> Result<UsbmuxdAddr, IosCoreError> {
     if let Ok(addr) = spec.parse() {
         return Ok(UsbmuxdAddr::TcpSocket(addr));
@@ -317,7 +348,7 @@ fn parse_usbmuxd_addr(spec: &str) -> Result<UsbmuxdAddr, IosCoreError> {
     #[cfg(not(unix))]
     {
         Err(IosCoreError::Failed {
-            message: format!("Not a valid host:port address: {spec}"),
+            reason: format!("Not a valid host:port address: {spec}"),
         })
     }
 }
@@ -332,17 +363,40 @@ async fn resolve_provider(
     Ok(device.to_provider(addr, label))
 }
 
-/// List devices currently paired over the given usbmuxd socket (Unix path
-/// or `host:port`). See the module docs about needing a real daemon there.
+/// Looks for exactly one device on [DEFAULT_USBMUXD_SOCKET] -- the normal
+/// case for a sideloading tool used with one phone plugged in at a time.
+/// There is nothing for the user to type: `Ok(None)` means either no cable
+/// is plugged in or (today, always) no usbmuxd-compatible daemon is
+/// listening yet; `Ok(Some(_))` means it found exactly one device;
+/// `Err` only for the rare case of more than one device, which the caller
+/// should surface rather than guess between.
 #[uniffi::export]
-pub fn list_paired_devices(usbmuxd_socket: String) -> Result<Vec<DeviceInfo>, IosCoreError> {
+pub fn detect_single_device() -> Result<Option<DeviceInfo>, IosCoreError> {
+    match list_paired_devices_at(DEFAULT_USBMUXD_SOCKET) {
+        Ok(devices) => match devices.len() {
+            0 => Ok(None),
+            1 => Ok(Some(devices.into_iter().next().unwrap())),
+            _ => Err(IosCoreError::Failed {
+                reason: format!(
+                    "{} devices detected at once -- unplug all but one",
+                    devices.len()
+                ),
+            }),
+        },
+        // No daemon listening yet (ECONNREFUSED/ENOENT) reads the same as
+        // "no device" to the user -- there's no cable/UDID for them to fix.
+        Err(_) => Ok(None),
+    }
+}
+
+fn list_paired_devices_at(usbmuxd_socket: &str) -> Result<Vec<DeviceInfo>, IosCoreError> {
     let rt = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
         .map_err(to_err)?;
 
     rt.block_on(async move {
-        let addr = parse_usbmuxd_addr(&usbmuxd_socket)?;
+        let addr = parse_usbmuxd_addr(usbmuxd_socket)?;
         let mut conn = addr.connect(0).await.map_err(to_err)?;
         let devices = conn.get_devices().await.map_err(to_err)?;
         Ok(devices

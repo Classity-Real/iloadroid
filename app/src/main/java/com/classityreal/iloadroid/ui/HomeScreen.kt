@@ -34,6 +34,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -51,9 +52,13 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.classityreal.iloadroid.R
 import com.classityreal.iloadroid.core.AuthUiState
+import com.classityreal.iloadroid.core.DeviceUiState
 import com.classityreal.iloadroid.core.InstallUiState
 import com.classityreal.iloadroid.core.IosCoreViewModel
+import com.topjohnwu.superuser.Shell
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 
 private enum class RootState { CHECKING, GRANTED, DENIED }
@@ -62,6 +67,7 @@ private enum class RootState { CHECKING, GRANTED, DENIED }
 @Composable
 fun HomeScreen(viewModel: IosCoreViewModel = viewModel()) {
     val authState by viewModel.authState.collectAsState()
+    val deviceState by viewModel.deviceState.collectAsState()
     val installState by viewModel.installState.collectAsState()
 
     Scaffold(
@@ -85,6 +91,7 @@ fun HomeScreen(viewModel: IosCoreViewModel = viewModel()) {
             }
             item {
                 InstallationSection(
+                    deviceState = deviceState,
                     installState = installState,
                     enabled = authState is AuthUiState.SignedIn,
                     onInstall = viewModel::install,
@@ -254,18 +261,30 @@ private fun SignInCard(
 
 @Composable
 private fun InstallationSection(
+    deviceState: DeviceUiState,
     installState: InstallUiState,
     enabled: Boolean,
-    onInstall: (deviceUdid: String, ipaPath: String, usbmuxdSocket: String) -> Unit,
+    onInstall: (ipaPath: String) -> Unit,
 ) {
-    var rootState by remember { mutableStateOf(RootState.DENIED) }
+    var rootState by remember { mutableStateOf(RootState.CHECKING) }
     var selectedFileName by remember { mutableStateOf<String?>(null) }
     var selectedFilePath by remember { mutableStateOf<String?>(null) }
-    var deviceUdid by remember { mutableStateOf("") }
-    var usbmuxdSocket by remember { mutableStateOf("") }
 
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+
+    // Shell.getShell() blocks (it's what actually shows the root prompt and
+    // waits on it), so this always runs off the main thread.
+    suspend fun checkRoot() {
+        rootState = RootState.CHECKING
+        rootState = withContext(Dispatchers.IO) {
+            runCatching { Shell.getShell().isRoot }.getOrDefault(false).let {
+                if (it) RootState.GRANTED else RootState.DENIED
+            }
+        }
+    }
+
+    LaunchedEffect(Unit) { checkRoot() }
     val pickIpa = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {
@@ -306,10 +325,20 @@ private fun InstallationSection(
                 modifier = Modifier.padding(20.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                StatusRow(
-                    icon = Icons.Outlined.PhoneAndroid,
-                    label = stringResource(R.string.no_device_detected),
-                )
+                when (deviceState) {
+                    is DeviceUiState.NoDevice -> StatusRow(
+                        icon = Icons.Outlined.PhoneAndroid,
+                        label = stringResource(R.string.no_device_detected),
+                    )
+                    is DeviceUiState.Detected -> StatusRow(
+                        icon = Icons.Outlined.CheckCircle,
+                        label = stringResource(R.string.device_detected, deviceState.udid),
+                    )
+                    is DeviceUiState.Error -> StatusRow(
+                        icon = Icons.Outlined.Error,
+                        label = stringResource(R.string.device_detection_failed, deviceState.message),
+                    )
+                }
 
                 when (rootState) {
                     RootState.CHECKING -> Row(verticalAlignment = Alignment.CenterVertically) {
@@ -332,7 +361,7 @@ private fun InstallationSection(
                             label = stringResource(R.string.root_required),
                         )
                         OutlinedButton(
-                            onClick = { rootState = RootState.CHECKING },
+                            onClick = { scope.launch { checkRoot() } },
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Text(stringResource(R.string.grant_root_action))
@@ -341,30 +370,7 @@ private fun InstallationSection(
 
                     RootState.GRANTED -> StatusRow(
                         icon = Icons.Outlined.CheckCircle,
-                        label = stringResource(R.string.grant_root_action),
-                    )
-                }
-
-                OutlinedTextField(
-                    value = deviceUdid,
-                    onValueChange = { deviceUdid = it },
-                    label = { Text(stringResource(R.string.device_udid_label)) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Column {
-                    OutlinedTextField(
-                        value = usbmuxdSocket,
-                        onValueChange = { usbmuxdSocket = it },
-                        label = { Text(stringResource(R.string.usbmuxd_socket_label)) },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    Text(
-                        text = stringResource(R.string.usbmuxd_socket_helper),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(top = 4.dp),
+                        label = stringResource(R.string.root_granted),
                     )
                 }
 
@@ -404,12 +410,12 @@ private fun InstallationSection(
                 Button(
                     onClick = {
                         val path = selectedFilePath ?: return@Button
-                        onInstall(deviceUdid, path, usbmuxdSocket)
+                        onInstall(path)
                     },
                     enabled = enabled &&
+                        rootState == RootState.GRANTED &&
                         selectedFilePath != null &&
-                        deviceUdid.isNotBlank() &&
-                        usbmuxdSocket.isNotBlank() &&
+                        deviceState is DeviceUiState.Detected &&
                         installState !is InstallUiState.InProgress,
                     modifier = Modifier.fillMaxWidth(),
                 ) {

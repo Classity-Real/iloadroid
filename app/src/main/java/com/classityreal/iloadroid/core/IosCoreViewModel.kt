@@ -3,17 +3,19 @@ package com.classityreal.iloadroid.core
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import uniffi.ios_core.AppleLoginSession
 import uniffi.ios_core.InstallProgressCallback
 import uniffi.ios_core.LoginStep
+import uniffi.ios_core.detectSingleDevice
 import uniffi.ios_core.initNative
-import uniffi.ios_core.listPairedDevices
 
 /** Where the Apple-ID sign-in flow currently stands. */
 sealed interface AuthUiState {
@@ -23,6 +25,17 @@ sealed interface AuthUiState {
     data class NeedsCode(val smsCandidates: List<String> = emptyList()) : AuthUiState
     data class SignedIn(val email: String) : AuthUiState
     data class Failed(val message: String) : AuthUiState
+}
+
+/**
+ * Whether a device is currently reachable. There is nothing for the user
+ * to type here -- see [IosCoreViewModel]'s device watcher.
+ */
+sealed interface DeviceUiState {
+    data object NoDevice : DeviceUiState
+    data class Detected(val udid: String) : DeviceUiState
+    /** More than one device at once, which can't be auto-resolved. */
+    data class Error(val message: String) : DeviceUiState
 }
 
 /** Where an install attempt currently stands. */
@@ -38,10 +51,15 @@ sealed interface InstallUiState {
  * calls in there are blocking (plain UniFFI sync exports), so every call
  * into them here runs on [Dispatchers.IO].
  *
- * Install still needs a usbmuxd-compatible daemon reachable at
- * [usbmuxdSocket] -- see rust/ios-core/src/lib.rs. There is no such daemon
- * on stock Android yet, so `installIpa` will fail with a connection error
- * until one exists; that's expected, not a bug in this wiring.
+ * Device detection is automatic (see [deviceState]): there is no UDID or
+ * usbmuxd address for the person to type. It polls
+ * `uniffi.ios_core.detectSingleDevice()`, which always looks at a fixed
+ * on-device socket (see `DEFAULT_USBMUXD_SOCKET` in
+ * rust/ios-core/src/lib.rs) that a root-launched usbmuxd-compatible daemon
+ * is expected to bind to. That daemon doesn't exist yet -- see the module
+ * docs there -- so until it's built, [deviceState] will correctly but
+ * unhelpfully stay [DeviceUiState.NoDevice] even with a device plugged in
+ * and root granted. That daemon is the next milestone, not a bug here.
  */
 class IosCoreViewModel : ViewModel() {
 
@@ -53,10 +71,32 @@ class IosCoreViewModel : ViewModel() {
     private val _authState = MutableStateFlow<AuthUiState>(AuthUiState.SignedOut)
     val authState: StateFlow<AuthUiState> = _authState.asStateFlow()
 
+    private val _deviceState = MutableStateFlow<DeviceUiState>(DeviceUiState.NoDevice)
+    val deviceState: StateFlow<DeviceUiState> = _deviceState.asStateFlow()
+
     private val _installState = MutableStateFlow<InstallUiState>(InstallUiState.Idle)
     val installState: StateFlow<InstallUiState> = _installState.asStateFlow()
 
     private var pendingEmail: String? = null
+
+    init {
+        // Auto-detect: poll in the background for the whole lifetime of
+        // this screen instead of asking the person to hit "scan" or type
+        // anything.
+        viewModelScope.launch {
+            initNative()
+            while (isActive) {
+                val result = withContext(Dispatchers.IO) { runCatching { detectSingleDevice() } }
+                _deviceState.value = result.fold(
+                    onSuccess = { info ->
+                        if (info != null) DeviceUiState.Detected(info.udid) else DeviceUiState.NoDevice
+                    },
+                    onFailure = { DeviceUiState.Error(it.message ?: "Device detection failed") },
+                )
+                delay(2000)
+            }
+        }
+    }
 
     fun signIn(email: String, password: String) {
         if (_authState.value is AuthUiState.SigningIn) return
@@ -98,20 +138,20 @@ class IosCoreViewModel : ViewModel() {
         }
     }
 
-    /**
-     * @param usbmuxdSocket Unix socket path or `host:port` of a reachable
-     *   usbmuxd. There's no such daemon bundled yet, so expect this to fail
-     *   with a connection error until one is set up and running.
-     */
-    fun install(deviceUdid: String, ipaPath: String, usbmuxdSocket: String) {
+    /** Installs to whichever device [deviceState] currently reports. */
+    fun install(ipaPath: String) {
+        val udid = (_deviceState.value as? DeviceUiState.Detected)?.udid
+        if (udid == null) {
+            _installState.value = InstallUiState.Failed("No device detected")
+            return
+        }
         _installState.value = InstallUiState.InProgress(0f)
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching {
                     session.installIpa(
-                        deviceUdid,
+                        udid,
                         ipaPath,
-                        usbmuxdSocket,
                         object : InstallProgressCallback {
                             override fun onProgress(fraction: Float) {
                                 _installState.update { InstallUiState.InProgress(fraction) }
@@ -126,10 +166,4 @@ class IosCoreViewModel : ViewModel() {
             )
         }
     }
-
-    /** Lists devices visible on the given usbmuxd socket (see [install]). */
-    suspend fun listDevices(usbmuxdSocket: String): Result<List<String>> =
-        withContext(Dispatchers.IO) {
-            runCatching { listPairedDevices(usbmuxdSocket).map { it.udid } }
-        }
 }

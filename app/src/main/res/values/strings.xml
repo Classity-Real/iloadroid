@@ -19,14 +19,14 @@
 
     <string name="installation_title">Installation</string>
     <string name="installation_subtitle">Install SideStore and other IPAs to a paired device</string>
-    <string name="no_device_detected">No device detected</string>
+    <string name="no_device_detected">Plug in a device to continue</string>
+    <string name="device_detected">Detected %1$s</string>
+    <string name="device_detection_failed">%1$s</string>
     <string name="root_required">Root access is required to continue</string>
     <string name="grant_root_action">Grant root access</string>
+    <string name="root_granted">Root access granted</string>
     <string name="select_ipa_action">Select IPA file</string>
     <string name="install_action">Install</string>
-    <string name="device_udid_label">Device UDID</string>
-    <string name="usbmuxd_socket_label">usbmuxd address</string>
-    <string name="usbmuxd_socket_helper">Unix socket path or host:port of a reachable usbmuxd. Stock Android has none yet, so installs will fail here until one is running.</string>
     <string name="install_progress">Installing… %1$d%%</string>
     <string name="install_done">Installed</string>
     <string name="install_failed">Install failed: %1$s</string>
