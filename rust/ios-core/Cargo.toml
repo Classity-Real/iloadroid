@@ -22,6 +22,15 @@ name = "ios_core"
 # Android. fs-storage (plain files under the app's data dir) works on both.
 isideload = { version = "0.3", default-features = false, features = ["install", "fs-storage", "tokio-mt"] }
 idevice = { version = "0.1.68", default-features = false, features = ["usbmuxd", "tcp", "aws-lc"] }
+# Both `ring` (pulled in by isideload's codesigning deps) and `aws-lc-rs`
+# (pulled in by idevice's "aws-lc" feature) are linked in this binary, so
+# rustls refuses to auto-select a default crypto provider and panics the
+# first time anything builds a TLS client ("No rustls crypto provider is
+# configured"). We install one explicitly in init_native() instead -- see
+# there. The feature just makes sure the aws_lc_rs provider module is
+# compiled into *our* view of rustls (it's unified across the whole
+# dependency graph regardless, but this is the honest way to ask for it).
+rustls = { version = "0.23", features = ["aws_lc_rs"] }
 tokio = { version = "1", features = ["rt-multi-thread", "net", "time"] }
 uniffi = { version = "0.28", features = ["cli"] }
 thiserror = "2"

@@ -87,8 +87,18 @@ pub trait InstallProgressCallback: Send + Sync {
 
 /// Call once at process start, mirroring `isideload::init()` (wires up
 /// better error context formatting for network errors).
+///
+/// Also installs rustls's default crypto provider. Both `ring` and
+/// `aws-lc-rs` end up linked in this binary (isideload's codesigning
+/// dependencies pull in `ring`; idevice's TLS stack pulls in `aws-lc-rs`),
+/// so rustls can't auto-select one and panics the first time anything
+/// tries to build a TLS client ("No rustls crypto provider is
+/// configured") until this runs. `install_default()` is safe to call more
+/// than once (e.g. once per `IosCoreViewModel`) -- it just returns an
+/// `Err` if a provider is already installed, which we ignore.
 #[uniffi::export]
 pub fn init_native() {
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let _ = isideload::init();
 }
 
