@@ -1,6 +1,7 @@
 package com.classityreal.iloadroid.core
 
 import android.content.Context
+import android.util.Log
 
 /**
  * One-shot process init for the native core that requires a real Android
@@ -10,6 +11,8 @@ import android.content.Context
  * [IloadroidApp.onCreate], before any [IosCoreViewModel] is constructed.
  */
 object NativeInit {
+    private const val TAG = "NativeInit"
+
     @Volatile
     private var initialized = false
 
@@ -22,18 +25,25 @@ object NativeInit {
     /**
      * Hands a [Context] (use [Context.getApplicationContext]) to
      * `rustls_platform_verifier` so it can read the system trust store via
-     * JNI. Idempotent.
+     * JNI. Idempotent. Throws on failure so the process does not continue
+     * with a half-initialized verifier.
      */
     @Synchronized
     fun init(context: Context) {
         if (initialized) return
-        initAndroidTls(context.applicationContext)
-        initialized = true
+        try {
+            initAndroidTls(context.applicationContext)
+            initialized = true
+            Log.i(TAG, "rustls-platform-verifier Android init OK")
+        } catch (t: Throwable) {
+            Log.e(TAG, "rustls-platform-verifier Android init FAILED", t)
+            throw t
+        }
     }
 
     /**
      * JNI: Java_com_classityreal_iloadroid_core_NativeInit_initAndroidTls
-     * implemented in rust/ios-core/src/lib.rs.
+     * implemented in rust/ios-core/src/lib.rs (cfg target_os = android only).
      */
     private external fun initAndroidTls(context: Context)
 }
