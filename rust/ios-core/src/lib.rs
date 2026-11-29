@@ -117,13 +117,12 @@ pub fn init_native() {
 /// `rustls_platform_verifier::android` available.
 ///
 /// jni 0.22: accept FFI-safe `EnvUnowned`, upgrade to `Env` via
-/// `with_env` before calling into rustls-platform-verifier. The
-/// `EnvOutcome` must be resolved so panics/errors do not unwind across
-/// the FFI boundary.
-///
-/// On failure we throw a Java RuntimeException that carries the full
-/// error message from init_with_env, so the real cause is visible in
-/// logcat / crash dialog instead of being swallowed.
+/// `with_env` before calling into rustls-platform-verifier.
+/// Returning the Result from the closure lets
+/// `resolve::<ThrowRuntimeExAndDefault>()` turn any Err into a Java
+/// RuntimeException that carries the full error message. That way a
+/// failed init is immediately visible instead of the later vague
+/// "could not load extra certs".
 #[cfg(target_os = "android")]
 #[no_mangle]
 pub extern "system" fn Java_com_classityreal_iloadroid_core_NativeInit_initAndroidTls<'caller>(
@@ -133,20 +132,7 @@ pub extern "system" fn Java_com_classityreal_iloadroid_core_NativeInit_initAndro
 ) {
     unowned_env
         .with_env(|env| {
-            match rustls_platform_verifier::android::init_with_env(env, context) {
-                Ok(()) => Ok(()),
-                Err(e) => {
-                    // Throw a Java exception that includes the full error
-                    // so NativeInit.init() (and the crash dialog) show the
-                    // real cause instead of a silent later failure.
-                    let msg = format!("rustls-platform-verifier init_with_env failed: {e:?}");
-                    env.throw_new("java/lang/RuntimeException", &msg)
-                        .expect("failed to throw Java exception");
-                    // After throw_new the JNI call is considered failed;
-                    // returning Ok is fine because the exception is pending.
-                    Ok(())
-                }
-            }
+            rustls_platform_verifier::android::init_with_env(env, context)
         })
         .resolve::<jni::errors::ThrowRuntimeExAndDefault>();
 }
