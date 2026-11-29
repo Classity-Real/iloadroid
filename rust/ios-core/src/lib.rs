@@ -52,21 +52,27 @@ pub struct DeviceInfo {
     pub connection: String,
 }
 
+// Note: this field is deliberately NOT named `message` -- uniffi-rs
+// generates `IosCoreException` as a `kotlin.Exception` subclass with its
+// own overridden `message` property, and a variant field also named
+// `message` collides with that override (two `message` declarations in
+// the same Kotlin class => "Overload resolution ambiguity" at compile
+// time). `reason` sidesteps it.
 #[derive(uniffi::Error, Debug, thiserror::Error)]
 pub enum IosCoreError {
-    #[error("{message}")]
-    Failed { message: String },
+    #[error("{reason}")]
+    Failed { reason: String },
 }
 
 impl From<String> for IosCoreError {
-    fn from(message: String) -> Self {
-        IosCoreError::Failed { message }
+    fn from(reason: String) -> Self {
+        IosCoreError::Failed { reason }
     }
 }
 
 fn to_err<E: std::fmt::Display>(e: E) -> IosCoreError {
     IosCoreError::Failed {
-        message: e.to_string(),
+        reason: e.to_string(),
     }
 }
 
@@ -264,7 +270,7 @@ impl AppleLoginSession {
         rt.block_on(async move {
             let mut guard = account.lock().unwrap();
             let account = guard.as_mut().ok_or_else(|| IosCoreError::Failed {
-                message: "Not signed in yet".into(),
+                reason: "Not signed in yet".into(),
             })?;
 
             let dev_session = DeveloperSession::from_account(account)
