@@ -20,11 +20,15 @@ import androidx.compose.material.icons.outlined.Error
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.PersonOutline
 import androidx.compose.material.icons.outlined.PhoneAndroid
+import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -51,6 +55,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.classityreal.iloadroid.R
+import com.classityreal.iloadroid.core.AnisetteUiState
 import com.classityreal.iloadroid.core.AuthUiState
 import com.classityreal.iloadroid.core.DeviceUiState
 import com.classityreal.iloadroid.core.InstallUiState
@@ -69,6 +74,7 @@ fun HomeScreen(viewModel: IosCoreViewModel = viewModel()) {
     val authState by viewModel.authState.collectAsState()
     val deviceState by viewModel.deviceState.collectAsState()
     val installState by viewModel.installState.collectAsState()
+    val anisetteState by viewModel.anisetteState.collectAsState()
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.surface,
@@ -93,14 +99,16 @@ fun HomeScreen(viewModel: IosCoreViewModel = viewModel()) {
                 InstallationSection(
                     deviceState = deviceState,
                     installState = installState,
+                    anisetteState = anisetteState,
                     enabled = authState is AuthUiState.SignedIn,
                     onInstall = viewModel::install,
+                    onSetAnisetteUrl = viewModel::setAnisetteUrl,
+                    onResetAnisette = viewModel::resetAnisetteState,
+                    onTestAnisette = viewModel::testAnisetteServer,
                 )
             }
         }
     }
-    // innerPadding intentionally unused: LazyColumn applies its own padding
-    // and the scaffold here has no app/nav bars yet.
 }
 
 @Composable
@@ -259,22 +267,27 @@ private fun SignInCard(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun InstallationSection(
     deviceState: DeviceUiState,
     installState: InstallUiState,
+    anisetteState: AnisetteUiState,
     enabled: Boolean,
     onInstall: (ipaPath: String) -> Unit,
+    onSetAnisetteUrl: (String) -> Unit,
+    onResetAnisette: () -> Unit,
+    onTestAnisette: () -> Unit,
 ) {
     var rootState by remember { mutableStateOf(RootState.CHECKING) }
     var selectedFileName by remember { mutableStateOf<String?>(null) }
     var selectedFilePath by remember { mutableStateOf<String?>(null) }
+    var customUrl by remember { mutableStateOf(anisetteState.currentUrl) }
+    var serverMenuExpanded by remember { mutableStateOf(false) }
 
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    // Shell.getShell() blocks (it's what actually shows the root prompt and
-    // waits on it), so this always runs off the main thread.
     suspend fun checkRoot() {
         rootState = RootState.CHECKING
         rootState = withContext(Dispatchers.IO) {
@@ -285,11 +298,13 @@ private fun InstallationSection(
     }
 
     LaunchedEffect(Unit) { checkRoot() }
+    LaunchedEffect(anisetteState.currentUrl) {
+        customUrl = anisetteState.currentUrl
+    }
+
     val pickIpa = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {
-            // isideload needs a real filesystem path, not a content:// uri,
-            // so copy the picked file into our cache dir first.
             val dest = File(context.cacheDir, "selected.ipa")
             context.contentResolver.openInputStream(uri)?.use { input ->
                 dest.outputStream().use { output -> input.copyTo(output) }
@@ -325,6 +340,7 @@ private fun InstallationSection(
                 modifier = Modifier.padding(20.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
+                // ---- Device + Root status ----
                 when (deviceState) {
                     is DeviceUiState.NoDevice -> StatusRow(
                         icon = Icons.Outlined.PhoneAndroid,
@@ -354,7 +370,6 @@ private fun InstallationSection(
                             modifier = Modifier.padding(start = 10.dp),
                         )
                     }
-
                     RootState.DENIED -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         StatusRow(
                             icon = Icons.Outlined.Error,
@@ -367,13 +382,157 @@ private fun InstallationSection(
                             Text(stringResource(R.string.grant_root_action))
                         }
                     }
-
                     RootState.GRANTED -> StatusRow(
                         icon = Icons.Outlined.CheckCircle,
                         label = stringResource(R.string.root_granted),
                     )
                 }
 
+                // ---- Anisette management ----
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Outlined.Dns,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Column(modifier = Modifier.padding(start = 10.dp)) {
+                            Text(
+                                text = stringResource(R.string.anisette_title),
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Text(
+                                text = stringResource(R.string.anisette_subtitle),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+
+                    // Current server + status
+                    Text(
+                        text = stringResource(R.string.anisette_current),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        text = anisetteState.currentUrl,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        text = anisetteState.statusLabel,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (anisetteState.isProvisioned) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                    )
+
+                    // Known servers dropdown
+                    ExposedDropdownMenuBox(
+                        expanded = serverMenuExpanded,
+                        onExpandedChange = { serverMenuExpanded = it },
+                    ) {
+                        OutlinedTextField(
+                            value = anisetteState.knownServers
+                                .firstOrNull { it.url == anisetteState.currentUrl }?.name
+                                ?: "Custom",
+                            onValueChange = {},
+                            readOnly = true,
+                            label = { Text(stringResource(R.string.anisette_select_server)) },
+                            trailingIcon = {
+                                ExposedDropdownMenuDefaults.TrailingIcon(expanded = serverMenuExpanded)
+                            },
+                            modifier = Modifier
+                                .menuAnchor()
+                                .fillMaxWidth(),
+                        )
+                        ExposedDropdownMenu(
+                            expanded = serverMenuExpanded,
+                            onDismissRequest = { serverMenuExpanded = false },
+                        ) {
+                            anisetteState.knownServers.forEach { server ->
+                                DropdownMenuItem(
+                                    text = {
+                                        Column {
+                                            Text(server.name)
+                                            Text(
+                                                text = server.url,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
+                                    },
+                                    onClick = {
+                                        serverMenuExpanded = false
+                                        onSetAnisetteUrl(server.url)
+                                    },
+                                )
+                            }
+                        }
+                    }
+
+                    // Custom URL
+                    OutlinedTextField(
+                        value = customUrl,
+                        onValueChange = { customUrl = it },
+                        label = { Text(stringResource(R.string.anisette_custom_url)) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        OutlinedButton(
+                            onClick = { onSetAnisetteUrl(customUrl) },
+                            enabled = !anisetteState.isBusy && customUrl.isNotBlank(),
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text(stringResource(R.string.anisette_apply))
+                        }
+                        OutlinedButton(
+                            onClick = onTestAnisette,
+                            enabled = !anisetteState.isBusy,
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            if (anisetteState.isBusy) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                )
+                            } else {
+                                Text(stringResource(R.string.anisette_test))
+                            }
+                        }
+                    }
+
+                    TextButton(
+                        onClick = onResetAnisette,
+                        enabled = !anisetteState.isBusy,
+                    ) {
+                        Text(stringResource(R.string.anisette_reset))
+                    }
+
+                    anisetteState.lastMessage?.let { msg ->
+                        Text(
+                            text = msg,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (msg.startsWith("Test failed") || msg.startsWith("Error")) {
+                                MaterialTheme.colorScheme.error
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                        )
+                    }
+                }
+
+                // ---- IPA pick + Install ----
                 OutlinedButton(
                     onClick = { pickIpa.launch(arrayOf("application/octet-stream", "*/*")) },
                     modifier = Modifier.fillMaxWidth(),
