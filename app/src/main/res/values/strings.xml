@@ -30,4 +30,25 @@
     <string name="install_progress">Installing… %1$d%%</string>
     <string name="install_done">Installed</string>
     <string name="install_failed">Install failed: %1$s</string>
+
+    <!-- Anisette management -->
+    <string name="anisette_title">Anisette</string>
+    <string name="anisette_subtitle">Provides the device identity Apple expects during sign-in and signing</string>
+    <string name="anisette_current">Current server</string>
+    <string name="anisette_status_unknown">Status unknown</string>
+    <string name="anisette_status_ready">Provisioned — ready</string>
+    <string name="anisette_status_not_provisioned">Not provisioned yet</string>
+    <string name="anisette_status_error">Error: %1$s</string>
+    <string name="anisette_select_server">Select server</string>
+    <string name="anisette_custom_url">Custom server URL</string>
+    <string name="anisette_apply">Apply</string>
+    <string name="anisette_reset">Reset anisette state</string>
+    <string name="anisette_test">Test server</string>
+    <string name="anisette_testing">Testing…</string>
+    <string name="anisette_test_ok">Server responded OK</string>
+    <string name="anisette_test_fail">Test failed: %1$s</string>
+    <string name="anisette_default_label">iLoader (default)</string>
+    <string name="anisette_sidestore_label">SideStore</string>
+    <string name="anisette_jkcoxson_label">jkcoxson (Mac)</string>
+    <string name="anisette_stikstore_label">StikStore</string>
 </resources>
