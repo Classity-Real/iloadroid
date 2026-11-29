@@ -112,10 +112,15 @@ pub fn init_native() {
 /// `Java_<package>_<class>_<method>` name and invoked from
 /// `NativeInit.init(context)` in Kotlin at Application.onCreate.
 ///
+/// Only compiled for Android targets: the host build used by
+/// cargoBuildIosCoreHost (for UniFFI metadata) does not have
+/// `rustls_platform_verifier::android` available.
+///
 /// jni 0.22: accept FFI-safe `EnvUnowned`, upgrade to `Env` via
 /// `with_env` before calling into rustls-platform-verifier. The
 /// `EnvOutcome` must be resolved so panics/errors do not unwind across
 /// the FFI boundary.
+#[cfg(target_os = "android")]
 #[no_mangle]
 pub extern "system" fn Java_com_classityreal_iloadroid_core_NativeInit_initAndroidTls<'caller>(
     mut unowned_env: jni::EnvUnowned<'caller>,
