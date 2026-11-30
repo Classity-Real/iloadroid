@@ -21,15 +21,33 @@
 //! root-focused, then binding it to DEFAULT_USBMUXD_SOCKET) is the next
 //! milestone and is NOT implemented by this crate.
 
-use std::sync::{Arc, Mutex};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, OnceLock};
 
+use isideload::anisette::remote_v3::{DEFAULT_ANISETTE_V3_URL, RemoteV3AnisetteProvider};
 use isideload::auth::apple_account::{
     AppleAccount, TwoFactorCallbackParams, TwoFactorCallbackResponse,
 };
 use isideload::dev::developer_session::DeveloperSession;
 use isideload::sideload::builder::{SideloaderBuilder, TeamSelection};
+use isideload::util::fs_storage::FsStorage;
 use idevice::provider::UsbmuxdProvider;
 use idevice::usbmuxd::{UsbmuxdAddr, UsbmuxdConnection};
+
+/// Set once by `init_native`, from the app's own writable per-app directory
+/// (Android's `Context.filesDir`, passed down from Kotlin -- there is no
+/// other sane default on Android, where the process's cwd is typically "/"
+/// and NOT writable). isideload's `FsStorage::default()` otherwise writes
+/// relative to "." and fails with "Read-only file system" the first time
+/// anisette state or a signing certificate needs to be persisted.
+static STORAGE_DIR: OnceLock<PathBuf> = OnceLock::new();
+
+fn storage_dir() -> PathBuf {
+    STORAGE_DIR
+        .get()
+        .cloned()
+        .unwrap_or_else(|| PathBuf::from("."))
+}
 
 uniffi::setup_scaffolding!();
 
@@ -103,8 +121,15 @@ pub trait InstallProgressCallback: Send + Sync {
 /// client this crate's dependencies build on Android uses an explicit
 /// webpki-roots-only rustls::ClientConfig instead, so the platform
 /// verifier is never touched.
+///
+/// `storage_dir` should be the app's own writable per-app directory
+/// (Kotlin's `Context.filesDir.absolutePath`) -- anisette state and
+/// signing certificates get written under it (see [storage_dir]/
+/// [STORAGE_DIR]). Safe to call more than once; only the first call's
+/// `storage_dir` sticks.
 #[uniffi::export]
-pub fn init_native() {
+pub fn init_native(storage_dir: String) {
+    let _ = STORAGE_DIR.set(PathBuf::from(storage_dir));
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let _ = isideload::init();
 }
@@ -183,7 +208,19 @@ impl AppleLoginSession {
                     // Catch it and report the real message instead.
                     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                         rt.block_on(async {
+                            // Explicit FsStorage rooted at the app's writable
+                            // data dir -- see [storage_dir]. Without this,
+                            // isideload falls back to FsStorage::default()
+                            // ("."), which is not writable on Android and
+                            // fails anisette provisioning with "Read-only
+                            // file system".
+                            let anisette_provider = RemoteV3AnisetteProvider::new(
+                                DEFAULT_ANISETTE_V3_URL,
+                                Box::new(FsStorage::new(storage_dir().join("anisette"))),
+                                "0".to_string(),
+                            )?;
                             AppleAccount::builder(&email)
+                                .anisette_provider(anisette_provider)
                                 .login(&password, |params: TwoFactorCallbackParams| {
                                     let from_worker_tx = from_worker_tx2.clone();
                                     let to_worker_rx = to_worker_rx2.clone();
@@ -321,6 +358,10 @@ impl AppleLoginSession {
 
             let mut sideloader = SideloaderBuilder::new(dev_session, account.email.clone())
                 .team_selection(TeamSelection::First)
+                // Same reasoning as the anisette provider above: explicit
+                // writable storage for signing certs instead of isideload's
+                // default (which is unwritable on Android).
+                .storage(Box::new(FsStorage::new(storage_dir().join("certs"))))
                 .build();
 
             let addr = parse_usbmuxd_addr(DEFAULT_USBMUXD_SOCKET)?;

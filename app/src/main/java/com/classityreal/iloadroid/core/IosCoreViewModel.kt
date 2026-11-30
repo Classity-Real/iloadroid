@@ -1,6 +1,7 @@
 package com.classityreal.iloadroid.core
 
-import androidx.lifecycle.ViewModel
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -87,10 +88,16 @@ val KNOWN_ANISETTE_SERVERS = listOf(
  * unhelpfully stay [DeviceUiState.NoDevice] even with a device plugged in
  * and root granted. That daemon is the next milestone, not a bug here.
  */
-class IosCoreViewModel : ViewModel() {
+class IosCoreViewModel(application: Application) : AndroidViewModel(application) {
+
+    // isideload persists anisette state and signing certs to disk; Android's
+    // process cwd (what `FsStorage::default()`'s "." would resolve to) isn't
+    // writable, so the real app-private data dir is passed down explicitly.
+    private val storageDir: String
+        get() = getApplication<Application>().filesDir.absolutePath
 
     private val session: AppleLoginSession by lazy {
-        initNative()
+        initNative(storageDir)
         AppleLoginSession()
     }
 
@@ -113,7 +120,7 @@ class IosCoreViewModel : ViewModel() {
         // this screen instead of asking the person to hit "scan" or type
         // anything.
         viewModelScope.launch {
-            initNative()
+            initNative(storageDir)
             while (isActive) {
                 val result = withContext(Dispatchers.IO) { runCatching { detectSingleDevice() } }
                 _deviceState.value = result.fold(
