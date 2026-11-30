@@ -31,6 +31,14 @@
     <string name="install_done">Installed</string>
     <string name="install_failed">Install failed: %1$s</string>
 
+    <!-- SideStore presets -->
+    <string name="sidestore_section_title">SideStore</string>
+    <string name="sidestore_section_subtitle">Pick a build, or select any IPA below</string>
+    <string name="sidestore_stable">SideStore (Stable)</string>
+    <string name="sidestore_nightly">SideStore (Nightly)</string>
+    <string name="sidestore_livecontainer_stable">LiveContainer + SideStore (Stable)</string>
+    <string name="sidestore_livecontainer_nightly">LiveContainer + SideStore (Nightly)</string>
+
     <!-- Anisette management -->
     <string name="anisette_title">Anisette</string>
     <string name="anisette_subtitle">Provides the device identity Apple expects during sign-in and signing</string>
