@@ -7,12 +7,12 @@ import kotlinx.coroutines.withContext
 import java.io.File
 
 /**
- * Boots a hidden Alpine (proot) rootfs under the app's files dir and runs
- * usbmuxd as root so [DEFAULT_SOCKET] becomes reachable for ios-core.
+ * Boots a hidden Alpine rootfs under the app's files dir and runs usbmuxd
+ * as root so [DEFAULT_SOCKET] becomes reachable for ios-core.
  *
+ * With root we use real chroot (more reliable than proot on Android).
  * Layout:
- *   filesDir/container/rootfs   – Alpine minirootfs
- *   filesDir/container/proot    – proot binary
+ *   filesDir/container/rootfs   – Alpine minirootfs + usbmuxd packages
  *   /data/local/tmp/iloadroid-usbmuxd.sock – client socket (matches rust DEFAULT)
  */
 object UsbmuxdService {
@@ -21,8 +21,6 @@ object UsbmuxdService {
 
     private const val ALPINE_URL =
         "https://dl-cdn.alpinelinux.org/alpine/v3.20/releases/aarch64/alpine-minirootfs-3.20.3-aarch64.tar.gz"
-    private const val PROOT_URL =
-        "https://github.com/proot-me/proot/releases/download/v5.3.0/proot-v5.3.0-aarch64-static"
 
     data class Status(
         val running: Boolean,
@@ -37,14 +35,12 @@ object UsbmuxdService {
     private fun rootfsDir(context: Context): File =
         File(containerDir(context), "rootfs").apply { mkdirs() }
 
-    private fun prootFile(context: Context): File =
-        File(containerDir(context), "proot")
-
     fun status(context: Context): Status {
         val rootfsReady = File(rootfsDir(context), "bin/busybox").exists() ||
             File(rootfsDir(context), "bin/sh").exists()
         val socketExists = File(DEFAULT_SOCKET).exists()
-        val running = socketExists && shellOk("test -S $DEFAULT_SOCKET")
+        val running = socketExists && shellOk("test -S $DEFAULT_SOCKET") &&
+            shellOk("pgrep -f usbmuxd >/dev/null 2>&1 || pidof usbmuxd >/dev/null 2>&1")
         return Status(
             running = running,
             socketExists = socketExists,
@@ -68,18 +64,24 @@ object UsbmuxdService {
         }
 
         val rootfs = rootfsDir(context)
-        val proot = prootFile(context)
 
         try {
             if (!status(context).rootfsReady) {
-                bootstrapRootfs(context, rootfs, proot)
+                bootstrapRootfs(context, rootfs)
             }
-            installPackages(context, rootfs, proot)
-            startDaemon(context, rootfs, proot)
-            Thread.sleep(800)
+            installPackages(rootfs)
+            startDaemon(rootfs)
+            Thread.sleep(1000)
             status(context).let {
-                if (it.running) it
-                else it.copy(message = "Started container but socket not up yet — plug in device / retry")
+                if (it.running || it.socketExists) {
+                    it.copy(message = if (it.running) "usbmuxd running" else "socket present — plug in device")
+                } else {
+                    val log = shell("tail -n 20 /data/local/tmp/iloadroid-usbmuxd.log 2>/dev/null || true")
+                        .out.joinToString(" ").trim()
+                    it.copy(
+                        message = "Daemon started but socket not up. log: ${log.take(300).ifBlank { "empty" }}",
+                    )
+                }
             }
         } catch (e: Exception) {
             Status(
@@ -92,23 +94,20 @@ object UsbmuxdService {
     }
 
     suspend fun stop(context: Context): Status = withContext(Dispatchers.IO) {
-        shell("pkill -f usbmuxd || true")
+        shell("pkill -f usbmuxd || killall usbmuxd || true")
         shell("rm -f $DEFAULT_SOCKET")
         status(context).copy(message = "usbmuxd stopped")
     }
 
-    private fun bootstrapRootfs(context: Context, rootfs: File, proot: File) {
+    private fun bootstrapRootfs(context: Context, rootfs: File) {
         val cache = File(containerDir(context), "cache").apply { mkdirs() }
         val tarball = File(cache, "alpine-minirootfs.tar.gz")
 
-        if (!proot.exists() || proot.length() < 1000) {
-            download(PROOT_URL, proot)
-            shell("chmod 755 ${proot.absolutePath}")
-        }
         if (!tarball.exists() || tarball.length() < 1000) {
             download(ALPINE_URL, tarball)
         }
-        shell("rm -rf ${rootfs.absolutePath}/*")
+        shell("rm -rf ${rootfs.absolutePath}")
+        shell("mkdir -p ${rootfs.absolutePath}")
         val extract = shell(
             "tar -xzf ${tarball.absolutePath} -C ${rootfs.absolutePath}",
         )
@@ -117,87 +116,82 @@ object UsbmuxdService {
                 "Failed to extract Alpine rootfs: ${extract.err.joinToString(" ")}",
             )
         }
-        shell(
-            "echo 'nameserver 8.8.8.8' > ${rootfs.absolutePath}/etc/resolv.conf",
-        )
+        writeResolv(rootfs)
+        writeRepos(rootfs)
     }
 
-    private fun installPackages(context: Context, rootfs: File, proot: File) {
-        if (File(rootfs, "usr/sbin/usbmuxd").exists() || File(rootfs, "sbin/usbmuxd").exists()) {
-            return
-        }
-        // minirootfs only ships the "main" repo; usbmuxd lives in "community".
+    private fun writeResolv(rootfs: File) {
+        shell("printf 'nameserver 8.8.8.8\\nnameserver 1.1.1.1\\n' > ${rootfs.absolutePath}/etc/resolv.conf")
+    }
+
+    private fun writeRepos(rootfs: File) {
         shell(
-            "printf '%s\n' " +
+            "printf '%s\\n' " +
                 "'https://dl-cdn.alpinelinux.org/alpine/v3.20/main' " +
                 "'https://dl-cdn.alpinelinux.org/alpine/v3.20/community' " +
                 "> ${rootfs.absolutePath}/etc/apk/repositories",
         )
-        shell("echo 'nameserver 8.8.8.8' > ${rootfs.absolutePath}/etc/resolv.conf")
-        shell("echo 'nameserver 1.1.1.1' >> ${rootfs.absolutePath}/etc/resolv.conf")
+    }
 
-        val r = prootExec(
-            context, rootfs, proot,
-            "sh -c '" +
-                "apk update 2>&1 && " +
-                "apk add --no-cache usbmuxd libusb 2>&1" +
-                "'",
+    private fun installPackages(rootfs: File) {
+        if (File(rootfs, "usr/sbin/usbmuxd").exists() || File(rootfs, "sbin/usbmuxd").exists()) {
+            return
+        }
+        writeResolv(rootfs)
+        writeRepos(rootfs)
+
+        // Real chroot + full PATH so /sbin/apk is found (code 127 was PATH).
+        val r = chroot(
+            rootfs,
+            "apk update && apk add --no-cache usbmuxd libusb",
         )
         val log = (r.out + r.err).joinToString(" ").trim()
         val hasBinary = File(rootfs, "usr/sbin/usbmuxd").exists() ||
             File(rootfs, "sbin/usbmuxd").exists()
         if (!hasBinary) {
             throw IllegalStateException(
-                "apk add usbmuxd failed (code=${r.code}): ${log.take(400).ifBlank { "no apk output" }}",
+                "apk add usbmuxd failed (code=${r.code}): ${log.take(500).ifBlank { "no apk output — is network/chroot ok?" }}",
             )
         }
     }
 
-    private fun startDaemon(context: Context, rootfs: File, proot: File) {
-        shell("pkill -f usbmuxd || true")
+    private fun startDaemon(rootfs: File) {
+        shell("pkill -f usbmuxd || killall usbmuxd || true")
         shell("rm -f $DEFAULT_SOCKET")
         shell("mkdir -p /data/local/tmp")
         shell("mkdir -p ${rootfs.absolutePath}/var/lib/lockdown")
         shell("mkdir -p ${rootfs.absolutePath}/run")
+        shell("mkdir -p ${rootfs.absolutePath}/data/local/tmp")
 
-        val cmd = buildString {
-            append(proot.absolutePath)
-            append(" -0 -r ${rootfs.absolutePath}")
-            append(" -b /dev:/dev")
-            append(" -b /dev/bus/usb:/dev/bus/usb")
-            append(" -b /proc:/proc")
-            append(" -b /sys:/sys")
-            append(" -b /data/local/tmp:/data/local/tmp")
-            append(" -w /")
-            append(" /usr/sbin/usbmuxd -f --socket $DEFAULT_SOCKET --pidfile NONE -v")
-            append(" || /sbin/usbmuxd -f --socket $DEFAULT_SOCKET --pidfile NONE -v")
-        }
-        val launched = shell("nohup $cmd >/data/local/tmp/iloadroid-usbmuxd.log 2>&1 &")
-        if (launched.code != 0) {
-            throw IllegalStateException(
-                "Failed to launch usbmuxd: ${launched.err.joinToString(" ")}",
-            )
-        }
+        shell("mountpoint -q ${rootfs.absolutePath}/dev || mount --bind /dev ${rootfs.absolutePath}/dev")
+        shell("mkdir -p ${rootfs.absolutePath}/dev/bus/usb")
+        shell("mountpoint -q ${rootfs.absolutePath}/dev/bus/usb || mount --bind /dev/bus/usb ${rootfs.absolutePath}/dev/bus/usb 2>/dev/null || true")
+        shell("mountpoint -q ${rootfs.absolutePath}/proc || mount -t proc proc ${rootfs.absolutePath}/proc")
+        shell("mountpoint -q ${rootfs.absolutePath}/sys || mount -t sysfs sys ${rootfs.absolutePath}/sys")
+        shell("mountpoint -q ${rootfs.absolutePath}/data/local/tmp || mount --bind /data/local/tmp ${rootfs.absolutePath}/data/local/tmp")
+
+        shell(
+            "PATH=/usr/sbin:/usr/bin:/sbin:/bin " +
+                "chroot ${rootfs.absolutePath} " +
+                "/usr/sbin/usbmuxd -f --socket $DEFAULT_SOCKET --pidfile NONE -v " +
+                ">/data/local/tmp/iloadroid-usbmuxd.log 2>&1 &",
+        )
+        shell(
+            "PATH=/usr/sbin:/usr/bin:/sbin:/bin " +
+                "chroot ${rootfs.absolutePath} " +
+                "/sbin/usbmuxd -f --socket $DEFAULT_SOCKET --pidfile NONE -v " +
+                ">/data/local/tmp/iloadroid-usbmuxd.log 2>&1 &",
+        )
     }
 
-    private fun prootExec(
-        context: Context,
-        rootfs: File,
-        proot: File,
-        innerCmd: String,
-    ): Shell.Result {
-        val cmd = buildString {
-            append(proot.absolutePath)
-            append(" -0 -r ${rootfs.absolutePath}")
-            append(" -b /dev:/dev")
-            append(" -b /proc:/proc")
-            append(" -b /sys:/sys")
-            append(" -b /dev/urandom:/dev/urandom")
-            append(" -w /")
-            append(" /bin/sh -c ")
-            append(shellQuote(innerCmd))
-        }
-        return shell(cmd)
+    private fun chroot(rootfs: File, innerCmd: String): Shell.Result {
+        shell("mountpoint -q ${rootfs.absolutePath}/dev || mount --bind /dev ${rootfs.absolutePath}/dev")
+        shell("mountpoint -q ${rootfs.absolutePath}/proc || mount -t proc proc ${rootfs.absolutePath}/proc")
+        val quoted = shellQuote(innerCmd)
+        return shell(
+            "PATH=/usr/sbin:/usr/bin:/sbin:/bin " +
+                "chroot ${rootfs.absolutePath} /bin/sh -c $quoted",
+        )
     }
 
     private fun download(url: String, dest: File) {
