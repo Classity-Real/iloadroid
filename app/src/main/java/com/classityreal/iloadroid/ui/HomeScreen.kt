@@ -95,15 +95,19 @@ fun HomeScreen(viewModel: IosCoreViewModel = viewModel()) {
                 )
             }
             item {
-                InstallationSection(
-                    deviceState = deviceState,
-                    installState = installState,
+                AnisetteSection(
                     anisetteState = anisetteState,
-                    enabled = authState is AuthUiState.SignedIn,
-                    onInstall = viewModel::install,
                     onSetAnisetteUrl = viewModel::setAnisetteUrl,
                     onResetAnisette = viewModel::resetAnisetteState,
                     onTestAnisette = viewModel::testAnisetteServer,
+                )
+            }
+            item {
+                InstallationSection(
+                    deviceState = deviceState,
+                    installState = installState,
+                    enabled = authState is AuthUiState.SignedIn,
+                    onInstall = viewModel::install,
                 )
             }
         }
@@ -268,20 +272,168 @@ private fun SignInCard(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun InstallationSection(
-    deviceState: DeviceUiState,
-    installState: InstallUiState,
+private fun AnisetteSection(
     anisetteState: AnisetteUiState,
-    enabled: Boolean,
-    onInstall: (ipaPath: String) -> Unit,
     onSetAnisetteUrl: (String) -> Unit,
     onResetAnisette: () -> Unit,
     onTestAnisette: () -> Unit,
 ) {
+    var customUrl by remember { mutableStateOf(anisetteState.currentUrl) }
+
+    LaunchedEffect(anisetteState.currentUrl) {
+        customUrl = anisetteState.currentUrl
+    }
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Text(
+            text = stringResource(R.string.anisette_title),
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+        Text(
+            text = stringResource(R.string.anisette_subtitle),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+
+        Spacer(modifier = Modifier.size(12.dp))
+
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = MaterialTheme.shapes.large,
+            colors = CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.surfaceVariant,
+            ),
+            elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+        ) {
+            Column(
+                modifier = Modifier.padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Outlined.Dns,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Column(modifier = Modifier.padding(start = 10.dp)) {
+                        Text(
+                            text = stringResource(R.string.anisette_current),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text(
+                            text = anisetteState.currentUrl,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = anisetteState.statusLabel,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (anisetteState.isProvisioned) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                        )
+                    }
+                }
+
+                Text(
+                    text = stringResource(R.string.anisette_select_server),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    anisetteState.knownServers.forEach { server ->
+                        FilterChip(
+                            selected = server.url == anisetteState.currentUrl,
+                            onClick = { onSetAnisetteUrl(server.url) },
+                            label = { Text(server.name) },
+                        )
+                    }
+                }
+
+                OutlinedTextField(
+                    value = customUrl,
+                    onValueChange = { customUrl = it },
+                    label = { Text(stringResource(R.string.anisette_custom_url)) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OutlinedButton(
+                        onClick = { onSetAnisetteUrl(customUrl) },
+                        enabled = !anisetteState.isBusy && customUrl.isNotBlank(),
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text(stringResource(R.string.anisette_apply))
+                    }
+                    OutlinedButton(
+                        onClick = onTestAnisette,
+                        enabled = !anisetteState.isBusy,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        if (anisetteState.isBusy) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                            )
+                        } else {
+                            Text(stringResource(R.string.anisette_test))
+                        }
+                    }
+                }
+
+                TextButton(
+                    onClick = onResetAnisette,
+                    enabled = !anisetteState.isBusy,
+                ) {
+                    Text(stringResource(R.string.anisette_reset))
+                }
+
+                anisetteState.lastMessage?.let { msg ->
+                    Text(
+                        text = msg,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (msg.startsWith("Test failed") || msg.startsWith("Error")) {
+                            MaterialTheme.colorScheme.error
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                    )
+                }
+            }
+        }
+    }
+}
+
+private enum class SideStorePreset {
+    STABLE,
+    NIGHTLY,
+    LIVECONTAINER_STABLE,
+    LIVECONTAINER_NIGHTLY,
+}
+
+@Composable
+private fun InstallationSection(
+    deviceState: DeviceUiState,
+    installState: InstallUiState,
+    enabled: Boolean,
+    onInstall: (ipaPath: String) -> Unit,
+) {
     var rootState by remember { mutableStateOf(RootState.CHECKING) }
     var selectedFileName by remember { mutableStateOf<String?>(null) }
     var selectedFilePath by remember { mutableStateOf<String?>(null) }
-    var customUrl by remember { mutableStateOf(anisetteState.currentUrl) }
+    var selectedPreset by remember { mutableStateOf<SideStorePreset?>(null) }
 
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -296,9 +448,6 @@ private fun InstallationSection(
     }
 
     LaunchedEffect(Unit) { checkRoot() }
-    LaunchedEffect(anisetteState.currentUrl) {
-        customUrl = anisetteState.currentUrl
-    }
 
     val pickIpa = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
@@ -309,6 +458,7 @@ private fun InstallationSection(
             }
             selectedFileName = uri.lastPathSegment ?: dest.name
             selectedFilePath = dest.absolutePath
+            selectedPreset = null
         }
     }
 
@@ -385,118 +535,57 @@ private fun InstallationSection(
                     )
                 }
 
-                // ---- Anisette management ----
+                // ---- SideStore presets ----
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = Icons.Outlined.Dns,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Column(modifier = Modifier.padding(start = 10.dp)) {
-                            Text(
-                                text = stringResource(R.string.anisette_title),
-                                style = MaterialTheme.typography.titleSmall,
-                                color = MaterialTheme.colorScheme.onSurface,
-                            )
-                            Text(
-                                text = stringResource(R.string.anisette_subtitle),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-
                     Text(
-                        text = stringResource(R.string.anisette_current),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Text(
-                        text = anisetteState.currentUrl,
-                        style = MaterialTheme.typography.bodyMedium,
+                        text = stringResource(R.string.sidestore_section_title),
+                        style = MaterialTheme.typography.titleSmall,
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                     Text(
-                        text = anisetteState.statusLabel,
+                        text = stringResource(R.string.sidestore_section_subtitle),
                         style = MaterialTheme.typography.bodySmall,
-                        color = if (anisetteState.isProvisioned) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                    )
-
-                    Text(
-                        text = stringResource(R.string.anisette_select_server),
-                        style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        anisetteState.knownServers.forEach { server ->
-                            FilterChip(
-                                selected = server.url == anisetteState.currentUrl,
-                                onClick = { onSetAnisetteUrl(server.url) },
-                                label = { Text(server.name) },
-                            )
-                        }
-                    }
-
-                    OutlinedTextField(
-                        value = customUrl,
-                        onValueChange = { customUrl = it },
-                        label = { Text(stringResource(R.string.anisette_custom_url)) },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        OutlinedButton(
-                            onClick = { onSetAnisetteUrl(customUrl) },
-                            enabled = !anisetteState.isBusy && customUrl.isNotBlank(),
-                            modifier = Modifier.weight(1f),
-                        ) {
-                            Text(stringResource(R.string.anisette_apply))
-                        }
-                        OutlinedButton(
-                            onClick = onTestAnisette,
-                            enabled = !anisetteState.isBusy,
-                            modifier = Modifier.weight(1f),
-                        ) {
-                            if (anisetteState.isBusy) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(16.dp),
-                                    strokeWidth = 2.dp,
-                                )
-                            } else {
-                                Text(stringResource(R.string.anisette_test))
-                            }
-                        }
-                    }
-
-                    TextButton(
-                        onClick = onResetAnisette,
-                        enabled = !anisetteState.isBusy,
-                    ) {
-                        Text(stringResource(R.string.anisette_reset))
-                    }
-
-                    anisetteState.lastMessage?.let { msg ->
-                        Text(
-                            text = msg,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = if (msg.startsWith("Test failed") || msg.startsWith("Error")) {
-                                MaterialTheme.colorScheme.error
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
+                        FilterChip(
+                            selected = selectedPreset == SideStorePreset.STABLE,
+                            onClick = {
+                                selectedPreset = SideStorePreset.STABLE
+                                selectedFileName = "SideStore (Stable)"
+                                selectedFilePath = null
                             },
+                            label = { Text(stringResource(R.string.sidestore_stable)) },
+                        )
+                        FilterChip(
+                            selected = selectedPreset == SideStorePreset.NIGHTLY,
+                            onClick = {
+                                selectedPreset = SideStorePreset.NIGHTLY
+                                selectedFileName = "SideStore (Nightly)"
+                                selectedFilePath = null
+                            },
+                            label = { Text(stringResource(R.string.sidestore_nightly)) },
+                        )
+                        FilterChip(
+                            selected = selectedPreset == SideStorePreset.LIVECONTAINER_STABLE,
+                            onClick = {
+                                selectedPreset = SideStorePreset.LIVECONTAINER_STABLE
+                                selectedFileName = "LiveContainer + SideStore (Stable)"
+                                selectedFilePath = null
+                            },
+                            label = { Text(stringResource(R.string.sidestore_livecontainer_stable)) },
+                        )
+                        FilterChip(
+                            selected = selectedPreset == SideStorePreset.LIVECONTAINER_NIGHTLY,
+                            onClick = {
+                                selectedPreset = SideStorePreset.LIVECONTAINER_NIGHTLY
+                                selectedFileName = "LiveContainer + SideStore (Nightly)"
+                                selectedFilePath = null
+                            },
+                            label = { Text(stringResource(R.string.sidestore_livecontainer_nightly)) },
                         )
                     }
                 }
@@ -511,7 +600,11 @@ private fun InstallationSection(
                         modifier = Modifier.size(18.dp),
                     )
                     Text(
-                        text = selectedFileName ?: stringResource(R.string.select_ipa_action),
+                        text = when {
+                            selectedFilePath != null -> selectedFileName ?: stringResource(R.string.select_ipa_action)
+                            selectedPreset != null -> selectedFileName ?: stringResource(R.string.select_ipa_action)
+                            else -> stringResource(R.string.select_ipa_action)
+                        },
                         modifier = Modifier.padding(start = 8.dp),
                     )
                 }
