@@ -251,10 +251,19 @@ impl GrandSlam {
 // module-level comment above) so every outgoing request -- not just
 // GrandSlam's -- skips rustls-platform-verifier on Android. Used here and
 // from `anisette::remote_v3`.
+//
+// Must include APPLE_ROOT, not just webpki-roots: gsa.apple.com (and other
+// GrandSlam endpoints) present a chain rooted in Apple's own private CA,
+// which is why the non-Android client above pins it explicitly instead of
+// relying on a public root store. webpki-roots alone verifies ani.* /
+// anisette-provider hosts (public CAs) but rejects Apple's own chain with
+// InvalidCertificate(UnknownIssuer) -- both roots are needed together.
 #[cfg(target_os = "android")]
 pub fn android_client_builder() -> ClientBuilder {
     let mut roots = RootCertStore::empty();
     roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+    // APPLE_ROOT is DER (see the `Certificate::from_der` use above), not PEM.
+    let _ = roots.add(rustls::pki_types::CertificateDer::from(APPLE_ROOT));
     let tls_config = RustlsClientConfig::builder()
         .with_root_certificates(roots)
         .with_no_client_auth();
