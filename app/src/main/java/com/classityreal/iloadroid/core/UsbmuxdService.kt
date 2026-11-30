@@ -14,8 +14,6 @@ import java.io.File
  * Layout:
  *   filesDir/container/rootfs   – Alpine minirootfs + usbmuxd packages
  *   /data/local/tmp/iloadroid-usbmuxd.sock – client socket (matches rust DEFAULT)
- *
- * Packages come from Alpine *edge* (usbmuxd is not in 3.20 community).
  */
 object UsbmuxdService {
 
@@ -127,7 +125,7 @@ object UsbmuxdService {
     }
 
     private fun writeRepos(rootfs: File) {
-        // usbmuxd daemon is only packaged on Alpine edge (not 3.20).
+        // usbmuxd is not in v3.20 community; it lives on edge.
         shell(
             "printf '%s\\n' " +
                 "'https://dl-cdn.alpinelinux.org/alpine/edge/main' " +
@@ -143,9 +141,10 @@ object UsbmuxdService {
         writeResolv(rootfs)
         writeRepos(rootfs)
 
+        // Real chroot + full PATH so /sbin/apk is found (code 127 was PATH).
         val r = chroot(
             rootfs,
-            "apk update && apk add --no-cache usbmuxd libusb libplist libimobiledevice-glue || apk add --no-cache usbmuxd",
+            "apk update && apk add --no-cache ca-certificates && apk add --no-cache usbmuxd",
         )
         val log = (r.out + r.err).joinToString(" ").trim()
         val hasBinary = File(rootfs, "usr/sbin/usbmuxd").exists() ||
