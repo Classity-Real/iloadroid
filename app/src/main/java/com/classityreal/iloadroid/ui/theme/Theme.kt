@@ -16,43 +16,69 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
+import com.classityreal.iloadroid.ui.settings.AppStyle
 
-// A deliberately plain, neutral Material 3 Expressive color scheme: grey
-// surfaces, a single quiet accent, no gradients and nothing saturated/neon.
-private val LightColors = lightColorScheme(
-    primary = AccentLight,
+private fun iloaderLight() = lightColorScheme(
+    primary = IloaderAccentLight,
     onPrimary = Color(0xFFFFFFFF),
-    secondary = SubduedGrey,
+    secondary = IloaderSubduedGrey,
     onSecondary = Color(0xFFFFFFFF),
-    background = SurfaceLight,
-    onBackground = OnSurfaceLight,
-    surface = SurfaceLight,
-    onSurface = OnSurfaceLight,
-    surfaceVariant = SurfaceContainerLight,
-    onSurfaceVariant = SubduedGrey,
-    outline = OutlineLight,
+    background = IloaderSurfaceLight,
+    onBackground = IloaderOnSurfaceLight,
+    surface = IloaderSurfaceLight,
+    onSurface = IloaderOnSurfaceLight,
+    surfaceVariant = IloaderSurfaceContainerLight,
+    onSurfaceVariant = IloaderSubduedGrey,
+    outline = IloaderOutlineLight,
 )
 
-private val DarkColors = darkColorScheme(
-    primary = AccentDark,
+private fun iloaderDark() = darkColorScheme(
+    primary = IloaderAccentDark,
     onPrimary = Color(0xFF0C1626),
-    secondary = SubduedGrey,
+    secondary = IloaderSubduedGrey,
     onSecondary = Color(0xFF000000),
-    background = SurfaceDark,
-    onBackground = OnSurfaceDark,
-    surface = SurfaceDark,
-    onSurface = OnSurfaceDark,
-    surfaceVariant = SurfaceContainerDark,
-    onSurfaceVariant = SubduedGrey,
-    outline = OutlineDark,
+    background = IloaderSurfaceDark,
+    onBackground = IloaderOnSurfaceDark,
+    surface = IloaderSurfaceDark,
+    onSurface = IloaderOnSurfaceDark,
+    surfaceVariant = IloaderSurfaceContainerDark,
+    onSurfaceVariant = IloaderSubduedGrey,
+    outline = IloaderOutlineDark,
+)
+
+private fun picsArtLight() = lightColorScheme(
+    primary = PicsArtAccentLight,
+    onPrimary = Color(0xFFFFFFFF),
+    secondary = PicsArtSubdued,
+    onSecondary = Color(0xFFFFFFFF),
+    background = PicsArtSurfaceLight,
+    onBackground = PicsArtOnSurfaceLight,
+    surface = PicsArtSurfaceLight,
+    onSurface = PicsArtOnSurfaceLight,
+    surfaceVariant = PicsArtSurfaceContainerLight,
+    onSurfaceVariant = PicsArtSubdued,
+    outline = PicsArtOutlineLight,
+)
+
+private fun picsArtDark() = darkColorScheme(
+    primary = PicsArtAccentDark,
+    onPrimary = Color(0xFF1A1030),
+    secondary = PicsArtSubdued,
+    onSecondary = Color(0xFF000000),
+    background = PicsArtSurfaceDark,
+    onBackground = PicsArtOnSurfaceDark,
+    surface = PicsArtSurfaceDark,
+    onSurface = PicsArtOnSurfaceDark,
+    surfaceVariant = PicsArtSurfaceContainerDark,
+    onSurfaceVariant = PicsArtSubdued,
+    outline = PicsArtOutlineDark,
 )
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun IloadroidTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
-    // Dynamic color pulls a tinted palette from the device wallpaper; left off
-    // by default so the app keeps its own plain grey identity instead.
+    appStyle: AppStyle = AppStyle.PICSART_UI,
     dynamicColor: Boolean = false,
     content: @Composable () -> Unit,
 ) {
@@ -60,8 +86,8 @@ fun IloadroidTheme(
     val colorScheme = when {
         dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ->
             if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-        darkTheme -> DarkColors
-        else -> LightColors
+        appStyle == AppStyle.ILOADER -> if (darkTheme) iloaderDark() else iloaderLight()
+        else -> if (darkTheme) picsArtDark() else picsArtLight()
     }
 
     val view = LocalView.current

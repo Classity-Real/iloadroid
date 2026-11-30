@@ -31,6 +31,17 @@
     <string name="install_done">Installed</string>
     <string name="install_failed">Install failed: %1$s</string>
 
+    <!-- Settings -->
+    <string name="settings_title">Settings</string>
+    <string name="settings_done">Done</string>
+    <string name="settings_usb_method">USB Method</string>
+    <string name="settings_usb_root">Root</string>
+    <string name="settings_usb_otg">OTG (Experimental)</string>
+    <string name="settings_usb_otg_active">OTG mode (experimental)</string>
+    <string name="settings_style">Style</string>
+    <string name="settings_style_iloader">iloader colors</string>
+    <string name="settings_style_picsart">PicsArtUi (Default)</string>
+
     <!-- SideStore presets -->
     <string name="sidestore_section_title">SideStore</string>
     <string name="sidestore_section_subtitle">Pick a build, or select any IPA below</string>
