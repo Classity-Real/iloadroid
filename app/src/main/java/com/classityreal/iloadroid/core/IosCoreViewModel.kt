@@ -22,23 +22,16 @@ import uniffi.ios_core.listDevices
 sealed interface AuthUiState {
     data object SignedOut : AuthUiState
     data object SigningIn : AuthUiState
-    /** Apple is asking for the code it sent (or is sending) to a trusted device. */
     data class NeedsCode(val smsCandidates: List<String> = emptyList()) : AuthUiState
     data class SignedIn(val email: String) : AuthUiState
     data class Failed(val message: String) : AuthUiState
 }
 
-/** A single reachable iOS device. */
 data class DeviceItem(
     val udid: String,
     val connection: String,
 )
 
-/**
- * Device reachability + selection. Detection polls the on-device usbmuxd
- * socket; until a root usbmuxd-compatible daemon is running, [devices]
- * stays empty even with a cable plugged in.
- */
 data class DeviceUiState(
     val devices: List<DeviceItem> = emptyList(),
     val selectedUdid: String? = null,
@@ -48,7 +41,14 @@ data class DeviceUiState(
     val hasSelection: Boolean get() = selectedUdid != null && devices.any { it.udid == selectedUdid }
 }
 
-/** Where an install attempt currently stands. */
+/** Status of the hidden proot + usbmuxd container. */
+data class UsbmuxdUiState(
+    val running: Boolean = false,
+    val rootfsReady: Boolean = false,
+    val isBusy: Boolean = false,
+    val message: String = "Not started",
+)
+
 sealed interface InstallUiState {
     data object Idle : InstallUiState
     data class InProgress(val fraction: Float) : InstallUiState
@@ -56,13 +56,11 @@ sealed interface InstallUiState {
     data class Failed(val message: String) : InstallUiState
 }
 
-/** Known public Anisette v3 servers the user can pick from. */
 data class AnisetteServer(
     val name: String,
     val url: String,
 )
 
-/** Current Anisette configuration + status. */
 data class AnisetteUiState(
     val currentUrl: String = DEFAULT_ANISETTE_URL,
     val statusLabel: String = "Not provisioned yet",
@@ -82,13 +80,6 @@ val KNOWN_ANISETTE_SERVERS = listOf(
     AnisetteServer("SideStore (.app)", "https://ani.sidestore.app"),
 )
 
-/**
- * Bridges the Compose UI to rust/ios-core's [AppleLoginSession].
- *
- * Device detection polls `listDevices()` against the fixed on-device
- * usbmuxd socket. Stock Android has no such daemon yet, so the list stays
- * empty until one is running as root.
- */
 class IosCoreViewModel(application: Application) : AndroidViewModel(application) {
 
     private val storageDir: String
@@ -104,6 +95,9 @@ class IosCoreViewModel(application: Application) : AndroidViewModel(application)
 
     private val _deviceState = MutableStateFlow(DeviceUiState())
     val deviceState: StateFlow<DeviceUiState> = _deviceState.asStateFlow()
+
+    private val _usbmuxdState = MutableStateFlow(UsbmuxdUiState())
+    val usbmuxdState: StateFlow<UsbmuxdUiState> = _usbmuxdState.asStateFlow()
 
     private val _installState = MutableStateFlow<InstallUiState>(InstallUiState.Idle)
     val installState: StateFlow<InstallUiState> = _installState.asStateFlow()
@@ -158,6 +152,7 @@ class IosCoreViewModel(application: Application) : AndroidViewModel(application)
         }
 
         refreshAnisetteStatus()
+        refreshUsbmuxdStatus()
     }
 
     fun selectDevice(udid: String) {
@@ -210,7 +205,6 @@ class IosCoreViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    /** Installs to the currently selected device. */
     fun install(ipaPath: String) {
         val udid = _deviceState.value.selectedUdid
         if (udid == null) {
@@ -239,6 +233,44 @@ class IosCoreViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun refreshUsbmuxdStatus() {
+        val st = UsbmuxdService.status(getApplication())
+        _usbmuxdState.value = UsbmuxdUiState(
+            running = st.running,
+            rootfsReady = st.rootfsReady,
+            isBusy = false,
+            message = st.message,
+        )
+    }
+
+    fun startUsbmuxd() {
+        if (_usbmuxdState.value.isBusy) return
+        _usbmuxdState.update { it.copy(isBusy = true, message = "Starting container / usbmuxd…") }
+        viewModelScope.launch {
+            val st = UsbmuxdService.ensureRunning(getApplication())
+            _usbmuxdState.value = UsbmuxdUiState(
+                running = st.running,
+                rootfsReady = st.rootfsReady,
+                isBusy = false,
+                message = st.message,
+            )
+        }
+    }
+
+    fun stopUsbmuxd() {
+        if (_usbmuxdState.value.isBusy) return
+        _usbmuxdState.update { it.copy(isBusy = true, message = "Stopping…") }
+        viewModelScope.launch {
+            val st = UsbmuxdService.stop(getApplication())
+            _usbmuxdState.value = UsbmuxdUiState(
+                running = st.running,
+                rootfsReady = st.rootfsReady,
+                isBusy = false,
+                message = st.message,
+            )
+        }
+    }
+
     fun setAnisetteUrl(url: String) {
         val trimmed = url.trim().trimEnd('/')
         if (trimmed.isBlank()) return
@@ -250,9 +282,7 @@ class IosCoreViewModel(application: Application) : AndroidViewModel(application)
             )
         }
         viewModelScope.launch {
-            withContext(Dispatchers.IO) {
-                // Placeholder until Rust set_anisette_url is wired.
-            }
+            withContext(Dispatchers.IO) { }
             _anisetteState.update {
                 it.copy(
                     isBusy = false,
@@ -267,9 +297,7 @@ class IosCoreViewModel(application: Application) : AndroidViewModel(application)
     fun resetAnisetteState() {
         _anisetteState.update { it.copy(isBusy = true, lastMessage = null) }
         viewModelScope.launch {
-            withContext(Dispatchers.IO) {
-                // TODO: native reset once exported
-            }
+            withContext(Dispatchers.IO) { }
             _anisetteState.update {
                 it.copy(
                     isBusy = false,
