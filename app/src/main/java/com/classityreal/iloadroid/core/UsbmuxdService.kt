@@ -126,13 +126,29 @@ object UsbmuxdService {
         if (File(rootfs, "usr/sbin/usbmuxd").exists() || File(rootfs, "sbin/usbmuxd").exists()) {
             return
         }
+        // minirootfs only ships the "main" repo; usbmuxd lives in "community".
+        shell(
+            "printf '%s\n' " +
+                "'https://dl-cdn.alpinelinux.org/alpine/v3.20/main' " +
+                "'https://dl-cdn.alpinelinux.org/alpine/v3.20/community' " +
+                "> ${rootfs.absolutePath}/etc/apk/repositories",
+        )
+        shell("echo 'nameserver 8.8.8.8' > ${rootfs.absolutePath}/etc/resolv.conf")
+        shell("echo 'nameserver 1.1.1.1' >> ${rootfs.absolutePath}/etc/resolv.conf")
+
         val r = prootExec(
             context, rootfs, proot,
-            "sh -c 'apk update && apk add --no-cache usbmuxd libusb libplist libimobiledevice-libs || apk add --no-cache usbmuxd libusb'",
+            "sh -c '" +
+                "apk update 2>&1 && " +
+                "apk add --no-cache usbmuxd libusb 2>&1" +
+                "'",
         )
-        if (r.code != 0 && !File(rootfs, "usr/sbin/usbmuxd").exists()) {
+        val log = (r.out + r.err).joinToString(" ").trim()
+        val hasBinary = File(rootfs, "usr/sbin/usbmuxd").exists() ||
+            File(rootfs, "sbin/usbmuxd").exists()
+        if (!hasBinary) {
             throw IllegalStateException(
-                "apk add usbmuxd failed: ${r.err.joinToString(" ").ifBlank { r.out.joinToString(" ") }}",
+                "apk add usbmuxd failed (code=${r.code}): ${log.take(400).ifBlank { "no apk output" }}",
             )
         }
     }
@@ -176,6 +192,7 @@ object UsbmuxdService {
             append(" -b /dev:/dev")
             append(" -b /proc:/proc")
             append(" -b /sys:/sys")
+            append(" -b /dev/urandom:/dev/urandom")
             append(" -w /")
             append(" /bin/sh -c ")
             append(shellQuote(innerCmd))
