@@ -39,7 +39,11 @@
     <string name="device_card_subtitle">Pick the iOS device to install to</string>
     <string name="device_scanning">Looking for devices…</string>
     <string name="device_select_label">Select a device</string>
-    <string name="device_usbmuxd_hint">Needs a root usbmuxd daemon on /data/local/tmp/iloadroid-usbmuxd.sock. Plug in a device after that service is running.</string>
+    <string name="usbmuxd_section_title">usbmuxd (Linux container)</string>
+    <string name="usbmuxd_start">Start usbmuxd</string>
+    <string name="usbmuxd_restart">Restart usbmuxd</string>
+    <string name="usbmuxd_stop">Stop</string>
+    <string name="device_usbmuxd_hint">Needs a root usbmuxd daemon on /data/local/tmp/iloadroid-usbmuxd.sock. Use Start usbmuxd above (downloads Alpine + proot on first run).</string>
 
     <string name="settings_title">Settings</string>
     <string name="settings_done">Done</string>
