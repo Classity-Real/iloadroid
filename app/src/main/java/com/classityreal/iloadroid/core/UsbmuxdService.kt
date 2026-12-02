@@ -10,7 +10,9 @@ import java.io.File
  * Boots a hidden Alpine rootfs under the app's files dir and runs usbmuxd
  * as root so [DEFAULT_SOCKET] becomes reachable for ios-core.
  *
- * With root we use real chroot (more reliable than proot on Android).
+ * Always sets USBMUXD_SOCKET_ADDRESS so usbmuxd preflight and tools
+ * (idevicepair / idevice_id) talk to our custom socket, not the default path.
+ *
  * Layout:
  *   filesDir/container/rootfs   – Alpine minirootfs + usbmuxd packages
  *   /data/local/tmp/iloadroid-usbmuxd.sock – client socket (matches rust DEFAULT)
@@ -27,6 +29,7 @@ object UsbmuxdService {
         val socketExists: Boolean,
         val rootfsReady: Boolean,
         val message: String,
+        val pairedDevices: List<String> = emptyList(),
     )
 
     private fun containerDir(context: Context): File =
@@ -34,6 +37,10 @@ object UsbmuxdService {
 
     private fun rootfsDir(context: Context): File =
         File(containerDir(context), "rootfs").apply { mkdirs() }
+
+    /** Env prefix so every tool + usbmuxd preflight sees our socket. */
+    private fun socketEnv(): String =
+        "USBMUXD_SOCKET_ADDRESS=$DEFAULT_SOCKET"
 
     fun status(context: Context): Status {
         val rootfsReady = File(rootfsDir(context), "bin/busybox").exists() ||
@@ -70,15 +77,35 @@ object UsbmuxdService {
                 bootstrapRootfs(context, rootfs)
             }
             installPackages(rootfs)
+            writeHelperScripts(rootfs)
             startDaemon(rootfs)
-            Thread.sleep(1000)
-            status(context).let {
-                if (it.running || it.socketExists) {
-                    it.copy(message = if (it.running) "usbmuxd running" else "socket present — plug in device")
-                } else {
-                    val log = shell("tail -n 20 /data/local/tmp/iloadroid-usbmuxd.log 2>/dev/null || true")
+            Thread.sleep(1200)
+
+            // Auto-pair so preflight / lockdown can complete after Trust dialog.
+            val pairMsg = tryPair(rootfs)
+            val devices = listDevices(rootfs)
+
+            val base = status(context)
+            when {
+                base.running || base.socketExists -> {
+                    val extra = buildString {
+                        if (pairMsg.isNotBlank()) append(pairMsg)
+                        if (devices.isNotEmpty()) {
+                            if (isNotEmpty()) append(" · ")
+                            append("devices: ${devices.joinToString()}")
+                        }
+                    }
+                    base.copy(
+                        message = listOf("usbmuxd running", extra)
+                            .filter { it.isNotBlank() }
+                            .joinToString(" — "),
+                        pairedDevices = devices,
+                    )
+                }
+                else -> {
+                    val log = shell("tail -n 30 /data/local/tmp/iloadroid-usbmuxd.log 2>/dev/null || true")
                         .out.joinToString(" ").trim()
-                    it.copy(
+                    base.copy(
                         message = "Daemon started but socket not up. log: ${log.take(300).ifBlank { "empty" }}",
                     )
                 }
@@ -135,25 +162,50 @@ object UsbmuxdService {
     }
 
     private fun installPackages(rootfs: File) {
-        if (File(rootfs, "usr/sbin/usbmuxd").exists() || File(rootfs, "sbin/usbmuxd").exists()) {
-            return
-        }
+        val hasMux = File(rootfs, "usr/sbin/usbmuxd").exists() ||
+            File(rootfs, "sbin/usbmuxd").exists()
+        val hasPair = File(rootfs, "usr/bin/idevicepair").exists()
+        if (hasMux && hasPair) return
+
         writeResolv(rootfs)
         writeRepos(rootfs)
 
-        // Real chroot + full PATH so /sbin/apk is found (code 127 was PATH).
         val r = chroot(
             rootfs,
-            "apk update && apk add --no-cache ca-certificates && apk add --no-cache usbmuxd",
+            "apk update && apk add --no-cache ca-certificates usbmuxd libimobiledevice-progs",
         )
         val log = (r.out + r.err).joinToString(" ").trim()
-        val hasBinary = File(rootfs, "usr/sbin/usbmuxd").exists() ||
+        val okMux = File(rootfs, "usr/sbin/usbmuxd").exists() ||
             File(rootfs, "sbin/usbmuxd").exists()
-        if (!hasBinary) {
+        if (!okMux) {
             throw IllegalStateException(
-                "apk add usbmuxd failed (code=${r.code}): ${log.take(500).ifBlank { "no apk output — is network/chroot ok?" }}",
+                "apk add usbmuxd failed (code=${r.code}): ${log.take(500).ifBlank { "no apk output" }}",
             )
         }
+    }
+
+    /** Drop helper scripts so MT Manager / adb users get the env for free. */
+    private fun writeHelperScripts(rootfs: File) {
+        shell("mkdir -p ${rootfs.absolutePath}/etc/profile.d")
+        shell(
+            "printf '%s\\n' " +
+                "'export USBMUXD_SOCKET_ADDRESS=$DEFAULT_SOCKET' " +
+                "'export PATH=/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin' " +
+                "> ${rootfs.absolutePath}/etc/profile.d/iloadroid.sh",
+        )
+        shell("chmod 644 ${rootfs.absolutePath}/etc/profile.d/iloadroid.sh 2>/dev/null || true")
+
+        val container = rootfs.parentFile ?: return
+        val helper = File(container, "enter-rootfs.sh")
+        val script = buildString {
+            appendLine("#!/system/bin/sh")
+            appendLine("ROOTFS=\"${rootfs.absolutePath}\"")
+            appendLine("export USBMUXD_SOCKET_ADDRESS=$DEFAULT_SOCKET")
+            appendLine("export PATH=/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin")
+            appendLine("exec chroot \"${'$'}ROOTFS\" /bin/sh -l \"${'$'}@\"")
+        }
+        helper.writeText(script)
+        shell("chmod 755 ${helper.absolutePath}")
     }
 
     private fun startDaemon(rootfs: File) {
@@ -171,26 +223,56 @@ object UsbmuxdService {
         shell("mountpoint -q ${rootfs.absolutePath}/sys || mount -t sysfs sys ${rootfs.absolutePath}/sys")
         shell("mountpoint -q ${rootfs.absolutePath}/data/local/tmp || mount --bind /data/local/tmp ${rootfs.absolutePath}/data/local/tmp")
 
+        // Critical: USBMUXD_SOCKET_ADDRESS so preflight (libimobiledevice inside usbmuxd) finds our socket.
+        val env = socketEnv()
         shell(
-            "PATH=/usr/sbin:/usr/bin:/sbin:/bin " +
+            "$env PATH=/usr/sbin:/usr/bin:/sbin:/bin " +
                 "chroot ${rootfs.absolutePath} " +
                 "/usr/sbin/usbmuxd -f --socket $DEFAULT_SOCKET --pidfile NONE -v " +
                 ">/data/local/tmp/iloadroid-usbmuxd.log 2>&1 &",
         )
-        shell(
-            "PATH=/usr/sbin:/usr/bin:/sbin:/bin " +
-                "chroot ${rootfs.absolutePath} " +
-                "/sbin/usbmuxd -f --socket $DEFAULT_SOCKET --pidfile NONE -v " +
-                ">/data/local/tmp/iloadroid-usbmuxd.log 2>&1 &",
-        )
+        // Fallback path if binary is under /sbin only
+        if (!shellOk("pgrep -f usbmuxd >/dev/null 2>&1 || pidof usbmuxd >/dev/null 2>&1")) {
+            shell(
+                "$env PATH=/usr/sbin:/usr/bin:/sbin:/bin " +
+                    "chroot ${rootfs.absolutePath} " +
+                    "/sbin/usbmuxd -f --socket $DEFAULT_SOCKET --pidfile NONE -v " +
+                    ">/data/local/tmp/iloadroid-usbmuxd.log 2>&1 &",
+            )
+        }
+    }
+
+    private fun tryPair(rootfs: File): String {
+        if (!File(rootfs, "usr/bin/idevicepair").exists()) {
+            return "idevicepair not installed"
+        }
+        val r = chroot(rootfs, "idevicepair pair")
+        val log = (r.out + r.err).joinToString(" ").trim()
+        return when {
+            log.contains("SUCCESS", ignoreCase = true) -> "paired"
+            log.contains("Already paired", ignoreCase = true) -> "already paired"
+            log.contains("No device", ignoreCase = true) -> "no device to pair (unlock + plug in)"
+            log.isBlank() -> "pair: exit ${r.code}"
+            else -> "pair: ${log.take(160)}"
+        }
+    }
+
+    private fun listDevices(rootfs: File): List<String> {
+        if (!File(rootfs, "usr/bin/idevice_id").exists()) return emptyList()
+        val r = chroot(rootfs, "idevice_id -l")
+        return (r.out + r.err)
+            .map { it.trim() }
+            .filter { it.matches(Regex("[0-9A-Fa-f-]{20,}")) }
+            .distinct()
     }
 
     private fun chroot(rootfs: File, innerCmd: String): Shell.Result {
         shell("mountpoint -q ${rootfs.absolutePath}/dev || mount --bind /dev ${rootfs.absolutePath}/dev")
         shell("mountpoint -q ${rootfs.absolutePath}/proc || mount -t proc proc ${rootfs.absolutePath}/proc")
         val quoted = shellQuote(innerCmd)
+        // Always inject socket env for tools talking to usbmuxd.
         return shell(
-            "PATH=/usr/sbin:/usr/bin:/sbin:/bin " +
+            "${socketEnv()} PATH=/usr/sbin:/usr/bin:/sbin:/bin " +
                 "chroot ${rootfs.absolutePath} /bin/sh -c $quoted",
         )
     }
